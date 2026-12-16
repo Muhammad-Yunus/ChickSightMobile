@@ -1,0 +1,6 @@
+{
+  "name": "ChickSight Mobile",
+  "description": "Real-time Chute (Prosotan) DOC Counter & Hatchery Telemetry Android App",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
