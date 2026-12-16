@@ -53,7 +53,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -111,6 +114,15 @@ fun LiveCameraHero(
     val isStreamActive = directWsConnected || wsConnected || mjpegLoaded
     val effectiveDirection = YoloParser.normalizeLineDirection(config.lineDirection, config.lineOrientation)
     val configuredLine = YoloParser.configToCountingLine(config)
+    val textMeasurer = rememberTextMeasurer()
+    val boxLabelStyle = remember {
+        TextStyle(
+            color = Color(0xFF0A0A0A),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = JetBrainsMonoFontFamily,
+        )
+    }
 
     Surface(
         modifier = Modifier
@@ -181,9 +193,18 @@ fun LiveCameraHero(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-                val mediaW = (liveFrame?.frameWidth ?: displayBitmap?.width ?: w.toInt()).toFloat().coerceAtLeast(1f)
-                val mediaH = (liveFrame?.frameHeight ?: displayBitmap?.height ?: h.toInt()).toFloat().coerceAtLeast(1f)
-                val hasMediaRatio = liveFrame != null || displayBitmap != null
+                val hasMediaRatio = (displayBitmap != null && displayBitmap.width > 0 && displayBitmap.height > 0) ||
+                    (liveFrame != null && liveFrame.frameWidth > 0 && liveFrame.frameHeight > 0)
+                val mediaW = when {
+                    displayBitmap != null && displayBitmap.width > 0 -> displayBitmap.width.toFloat()
+                    liveFrame != null && liveFrame.frameWidth > 0 -> liveFrame.frameWidth.toFloat()
+                    else -> w
+                }.coerceAtLeast(1f)
+                val mediaH = when {
+                    displayBitmap != null && displayBitmap.height > 0 -> displayBitmap.height.toFloat()
+                    liveFrame != null && liveFrame.frameHeight > 0 -> liveFrame.frameHeight.toFloat()
+                    else -> h
+                }.coerceAtLeast(1f)
                 val scale = if (hasMediaRatio) min(w / mediaW, h / mediaH) else 1f
                 val drawW = if (hasMediaRatio) mediaW * scale else w
                 val drawH = if (hasMediaRatio) mediaH * scale else h
@@ -251,30 +272,52 @@ fun LiveCameraHero(
                         drawCircle(Color(0xFF18181B), radius = 9f, center = clamped)
                         drawCircle(CanaryYellow, radius = 9f, center = clamped, style = Stroke(width = 4f))
                     }
-                }
 
-                // Bounding Boxes
-                liveFrame?.boxes?.forEach { box ->
-                    val bx = offsetX + box.x.toFloat() * drawW
-                    val by = offsetY + box.y.toFloat() * drawH
-                    val bw = max(16f, box.w.toFloat() * drawW)
-                    val bh = max(16f, box.h.toFloat() * drawH)
-                    val strokeColor = if (box.pastLine) ChuteLime else CanaryYellow
-                    val fillColor = if (box.pastLine) ChuteLimeStroke.copy(alpha = 0.16f) else CanaryYellow.copy(alpha = 0.10f)
+                    // Bounding Boxes & #trackId · conf% pills
+                    liveFrame?.boxes?.forEach { box ->
+                        val bx = offsetX + box.x.toFloat() * drawW
+                        val by = offsetY + box.y.toFloat() * drawH
+                        val bw = max(16f, box.w.toFloat() * drawW)
+                        val bh = max(16f, box.h.toFloat() * drawH)
+                        val strokeColor = if (box.pastLine) ChuteLime else CanaryYellow
+                        val fillColor = if (box.pastLine) ChuteLimeStroke.copy(alpha = 0.16f) else CanaryYellow.copy(alpha = 0.10f)
 
-                    drawRoundRect(
-                        color = fillColor,
-                        topLeft = Offset(bx, by),
-                        size = Size(bw, bh),
-                        cornerRadius = CornerRadius(8f, 8f),
-                    )
-                    drawRoundRect(
-                        color = strokeColor,
-                        topLeft = Offset(bx, by),
-                        size = Size(bw, bh),
-                        cornerRadius = CornerRadius(8f, 8f),
-                        style = Stroke(width = if (box.pastLine) 5f else 4f),
-                    )
+                        drawRoundRect(
+                            color = fillColor,
+                            topLeft = Offset(bx, by),
+                            size = Size(bw, bh),
+                            cornerRadius = CornerRadius(8f, 8f),
+                        )
+                        drawRoundRect(
+                            color = strokeColor,
+                            topLeft = Offset(bx, by),
+                            size = Size(bw, bh),
+                            cornerRadius = CornerRadius(8f, 8f),
+                            style = Stroke(width = if (box.pastLine) 5f else 4f),
+                        )
+
+                        if (bw >= 36f) {
+                            val confPct = if (box.conf.isFinite()) (box.conf * 100.0).roundToInt().coerceIn(0, 100) else 0
+                            val track = box.trackId?.trim().orEmpty()
+                            val label = if (track.isNotEmpty()) "#$track · ${confPct}%" else "${confPct}%"
+                            val measured = textMeasurer.measure(text = label, style = boxLabelStyle)
+                            val pillW = measured.size.width + 12f
+                            val pillH = measured.size.height + 6f
+                            val pillX = bx.coerceIn(offsetX + 2f, max(offsetX + 2f, offsetX + drawW - pillW - 2f))
+                            val pillY = if (by - pillH - 4f >= offsetY + 2f) by - pillH - 4f else by + 4f
+
+                            drawRoundRect(
+                                color = strokeColor,
+                                topLeft = Offset(pillX, pillY),
+                                size = Size(pillW, pillH),
+                                cornerRadius = CornerRadius(6f, 6f),
+                            )
+                            drawText(
+                                textLayoutResult = measured,
+                                topLeft = Offset(pillX + 6f, pillY + 3f),
+                            )
+                        }
+                    }
                 }
             }
 

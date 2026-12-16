@@ -16,6 +16,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -61,13 +63,13 @@ class NodeRedApiClient(
 
     suspend fun testHealth(rawUrl: String, timeoutMs: Long = 2000L): Boolean = withContext(Dispatchers.IO) {
         val base = normalizeUrl(rawUrl)
-        if (base.isEmpty()) return@withContext false
+        val httpUrl = "$base/api/health".toHttpUrlOrNull() ?: return@withContext false
         val client = okHttpClient.newBuilder()
             .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .build()
         try {
-            val req = Request.Builder().url("$base/api/health").get().build()
+            val req = Request.Builder().url(httpUrl).get().build()
             client.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@withContext false
                 val body = res.body?.string().orEmpty()
@@ -93,7 +95,10 @@ class NodeRedApiClient(
         }
 
         candidates.map { url ->
-            async { if (testHealth(url, 1800L)) url else null }
+            async {
+                val ok = withTimeoutOrNull(2500L) { testHealth(url, 1800L) } == true
+                if (ok) url else null
+            }
         }.awaitAll().filterNotNull()
     }
 
@@ -127,7 +132,9 @@ class NodeRedApiClient(
         token: String? = null,
     ): String = withContext(Dispatchers.IO) {
         val base = normalizeUrl(baseUrl)
-        val builder = Request.Builder().url("$base$path")
+        val httpUrl = "$base$path".toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Alamat server Node-RED tidak valid.")
+        val builder = Request.Builder().url(httpUrl)
         if (!token.isNullOrBlank()) {
             builder.header("Authorization", "Bearer $token")
         }

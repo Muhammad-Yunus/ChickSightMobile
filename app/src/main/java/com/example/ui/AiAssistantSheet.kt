@@ -47,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -233,6 +234,7 @@ fun AiAssistantSheet(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surface,
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable { onSendQuestion(prompt) }

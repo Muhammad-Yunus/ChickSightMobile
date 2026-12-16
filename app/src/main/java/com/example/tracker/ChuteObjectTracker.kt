@@ -57,11 +57,12 @@ class ChuteObjectTracker(
         val cost: Double,
     )
 
+    private val trackerLock = Any()
     private var nextId = 1
     private val tracks = mutableListOf<InternalTrack>()
     private var chuteSpeed = 0.0
 
-    fun reset() {
+    fun reset() = synchronized(trackerLock) {
         tracks.clear()
         nextId = 1
         chuteSpeed = 0.0
@@ -107,8 +108,11 @@ class ChuteObjectTracker(
         rawBoxes: List<DetectedBox>,
         line: CountingLine,
         direction: LineDirection = LineDirection.TOP_TO_BOTTOM,
-    ): TrackerFrameResult {
-        val detections = suppressDuplicateBoxes(rawBoxes, duplicateNmsIou)
+    ): TrackerFrameResult = synchronized(trackerLock) {
+        val validBoxes = rawBoxes.filter { b ->
+            b.x.isFinite() && b.y.isFinite() && b.w.isFinite() && b.h.isFinite() && b.conf.isFinite()
+        }
+        val detections = suppressDuplicateBoxes(validBoxes, duplicateNmsIou)
         val band = hysteresisBand
 
         val (flowTx, flowTy) = when (direction) {
@@ -190,7 +194,9 @@ class ChuteObjectTracker(
                 val areaRatio = max(tr.w * tr.h, 1e-6) / max(det.w * det.h, 1e-6)
                 val sizePenalty = min(1.0, abs(ln(areaRatio)) * 0.35)
                 val cost = ellipDist * 0.62 + normLat * 0.16 + (1.0 - bestIou) * 0.14 + sizePenalty * 0.08
-                candidates.add(Candidate(t, d, cost))
+                if (cost.isFinite()) {
+                    candidates.add(Candidate(t, d, cost))
+                }
             }
         }
 

@@ -6,9 +6,9 @@ import com.example.model.CountingLine
 import com.example.model.DetectedBox
 import com.example.model.LineDirection
 import com.example.model.LineOrientation
+import com.example.util.DateTimeCompat
 import org.json.JSONArray
 import org.json.JSONObject
-import java.time.Instant
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -500,7 +500,7 @@ object YoloParser {
             missingImage = missingImage,
             frameWidth = frameWidth,
             frameHeight = frameHeight,
-            timestamp = Instant.now().toString(),
+            timestamp = DateTimeCompat.nowIsoUtc(),
         )
     }
 }

@@ -15,12 +15,12 @@ import com.example.data.ChickSightAiRepository
 import com.example.data.LocalStoreEngine
 import com.example.data.NodeRedApiClient
 import com.example.data.UnauthorizedException
-import com.example.model.AlertItem
 import com.example.model.BackendMode
 import com.example.model.BatchStatus
 import com.example.model.CameraConfig
 import com.example.model.ChatMessage
 import com.example.model.CoordFormat
+import com.example.model.CountingLine
 import com.example.model.DashboardPayload
 import com.example.model.DetectedBox
 import com.example.model.DetectionSnapshot
@@ -32,17 +32,19 @@ import com.example.model.LiveDetectionState
 import com.example.model.NavSection
 import com.example.model.UserProfile
 import com.example.tracker.ChuteObjectTracker
+import com.example.tracker.ParsedDetectionFrame
 import com.example.tracker.YoloParser
+import com.example.util.DateTimeCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 
 data class ChickSightUiState(
@@ -101,6 +103,14 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
     private val aiRepository: AiRepository = ChickSightAiRepository(nodeRedClient)
     private val tracker = ChuteObjectTracker()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val frameDispatcher = Dispatchers.Default.limitedParallelism(1)
+
+    private val trackingLock = Any()
+    private val sessionEpoch = AtomicLong(0L)
+    private val refreshSeq = AtomicLong(0L)
+    private var refreshJob: Job? = null
+
     private val _uiState = MutableStateFlow(ChickSightUiState(darkMode = prefs.getBoolean(KEY_DARK_MODE, false)))
     val uiState: StateFlow<ChickSightUiState> = _uiState.asStateFlow()
 
@@ -116,6 +126,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun bootSession() {
+        val bootEpoch = sessionEpoch.get()
         viewModelScope.launch {
             try {
                 val savedToken = prefs.getString(KEY_AUTH_TOKEN, null)
@@ -146,6 +157,8 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 }
 
+                if (bootEpoch != sessionEpoch.get()) return@launch
+
                 val hasUsers = try {
                     if (mode == BackendMode.NODERED) {
                         nodeRedClient.authStatus(url)
@@ -155,6 +168,8 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                 } catch (_: Exception) {
                     if (mode == BackendMode.LOCAL) false else null
                 }
+
+                if (bootEpoch != sessionEpoch.get()) return@launch
 
                 _uiState.update {
                     it.copy(
@@ -171,6 +186,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                         } else {
                             withContext(Dispatchers.IO) { localStore.me(savedToken) }
                         }
+                        if (bootEpoch != sessionEpoch.get()) return@launch
                         _uiState.update {
                             it.copy(
                                 token = savedToken,
@@ -179,6 +195,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                             )
                         }
                         refreshAllData()
+                        connectNodeRedLiveWs()
                     } catch (_: UnauthorizedException) {
                         clearSavedAuth()
                     } catch (_: Exception) {
@@ -199,10 +216,58 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
             .apply()
     }
 
-    private fun clearSavedAuth() {
-        prefs.edit().remove(KEY_AUTH_TOKEN).apply()
-        _uiState.update { it.copy(token = null, user = null, dashboard = null, batches = emptyList(), snapshots = emptyList()) }
+    private fun resetStreamAndTrackerState() {
         streamManager.release()
+        refreshJob?.cancel()
+        refreshJob = null
+        lastWsUrl = ""
+        lastMjpegUrl = ""
+        synchronized(trackingLock) {
+            tracker.reset()
+            currentBatchId = null
+            currentLineKey = ""
+            pendingCrossedDelta = 0
+            lastAutoSyncMs = 0L
+        }
+    }
+
+    private fun clearSavedAuth() {
+        sessionEpoch.incrementAndGet()
+        refreshSeq.incrementAndGet()
+        prefs.edit().remove(KEY_AUTH_TOKEN).apply()
+        resetStreamAndTrackerState()
+        _uiState.update {
+            it.copy(
+                token = null,
+                user = null,
+                activeSection = NavSection.OVERVIEW,
+                searchQuery = "",
+                dashboard = null,
+                batches = emptyList(),
+                snapshots = emptyList(),
+                loadingData = false,
+                loadError = null,
+                liveFrame = null,
+                liveBitmap = null,
+                mjpegBitmap = null,
+                mjpegLoaded = false,
+                mjpegError = false,
+                sessionCrossedCount = 0,
+                wsConnected = false,
+                directWsConnected = false,
+                directWsError = null,
+                savingSnapshot = false,
+                discoveredCameras = emptyList(),
+                hasScannedCameras = false,
+                pairingCameraId = null,
+                cameraStatusMsg = null,
+                cameraErrorMsg = null,
+                aiChatOpen = false,
+                aiMessages = emptyList(),
+                aiLoading = false,
+                aiError = null,
+            )
+        }
     }
 
     fun setDarkMode(dark: Boolean) {
@@ -219,6 +284,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun login(email: String, password: String) {
+        val epoch = sessionEpoch.incrementAndGet()
         viewModelScope.launch {
             _uiState.update { it.copy(authSubmitting = true, authError = null) }
             try {
@@ -228,19 +294,30 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                 } else {
                     withContext(Dispatchers.IO) { localStore.login(email, password) }
                 }
+                if (epoch != sessionEpoch.get()) return@launch
+                resetStreamAndTrackerState()
                 saveAuth(token, state.backendMode, state.nodeRedUrl)
                 _uiState.update {
-                    it.copy(token = token, user = user, hasUsers = true, authSubmitting = false)
+                    it.copy(
+                        token = token,
+                        user = user,
+                        hasUsers = true,
+                        authSubmitting = false,
+                        activeSection = NavSection.OVERVIEW,
+                    )
                 }
                 refreshAllData()
                 connectNodeRedLiveWs()
             } catch (e: Exception) {
-                _uiState.update { it.copy(authSubmitting = false, authError = e.message ?: "Login gagal") }
+                if (epoch == sessionEpoch.get()) {
+                    _uiState.update { it.copy(authSubmitting = false, authError = e.message ?: "Login gagal") }
+                }
             }
         }
     }
 
     fun register(name: String, email: String, password: String) {
+        val epoch = sessionEpoch.incrementAndGet()
         viewModelScope.launch {
             _uiState.update { it.copy(authSubmitting = true, authError = null) }
             try {
@@ -250,26 +327,39 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                 } else {
                     withContext(Dispatchers.IO) { localStore.register(name, email, password) }
                 }
+                if (epoch != sessionEpoch.get()) return@launch
+                resetStreamAndTrackerState()
                 saveAuth(token, state.backendMode, state.nodeRedUrl)
                 _uiState.update {
-                    it.copy(token = token, user = user, hasUsers = true, authSubmitting = false)
+                    it.copy(
+                        token = token,
+                        user = user,
+                        hasUsers = true,
+                        authSubmitting = false,
+                        activeSection = NavSection.OVERVIEW,
+                    )
                 }
                 refreshAllData()
                 connectNodeRedLiveWs()
             } catch (e: Exception) {
-                _uiState.update { it.copy(authSubmitting = false, authError = e.message ?: "Registrasi gagal") }
+                if (epoch == sessionEpoch.get()) {
+                    _uiState.update { it.copy(authSubmitting = false, authError = e.message ?: "Registrasi gagal") }
+                }
             }
         }
     }
 
     fun logout() {
-        viewModelScope.launch {
-            val state = _uiState.value
-            val token = state.token
-            if (!token.isNullOrBlank()) {
+        val state = _uiState.value
+        val token = state.token
+        val mode = state.backendMode
+        val url = state.nodeRedUrl
+        clearSavedAuth()
+        if (!token.isNullOrBlank()) {
+            viewModelScope.launch {
                 try {
-                    if (state.backendMode == BackendMode.NODERED) {
-                        nodeRedClient.logout(state.nodeRedUrl, token)
+                    if (mode == BackendMode.NODERED) {
+                        nodeRedClient.logout(url, token)
                     } else {
                         withContext(Dispatchers.IO) { localStore.logout(token) }
                     }
@@ -277,9 +367,6 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                     // ignore
                 }
             }
-            lastWsUrl = ""
-            lastMjpegUrl = ""
-            clearSavedAuth()
         }
     }
 
@@ -324,6 +411,8 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 return@launch
             }
+            sessionEpoch.incrementAndGet()
+            refreshSeq.incrementAndGet()
             prefs.edit()
                 .putString(KEY_NODERED_URL, normalized)
                 .putString(KEY_BACKEND_MODE, "nodered")
@@ -335,9 +424,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
             } catch (_: Exception) {
                 null
             }
-            streamManager.release()
-            lastWsUrl = ""
-            lastMjpegUrl = ""
+            resetStreamAndTrackerState()
             _uiState.update {
                 it.copy(
                     backendMode = BackendMode.NODERED,
@@ -348,6 +435,23 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                     connectingServer = false,
                     serverError = null,
                     dashboard = null,
+                    batches = emptyList(),
+                    snapshots = emptyList(),
+                    liveFrame = null,
+                    liveBitmap = null,
+                    mjpegBitmap = null,
+                    mjpegLoaded = false,
+                    mjpegError = false,
+                    sessionCrossedCount = 0,
+                    wsConnected = false,
+                    directWsConnected = false,
+                    directWsError = null,
+                    discoveredCameras = emptyList(),
+                    hasScannedCameras = false,
+                    cameraStatusMsg = null,
+                    cameraErrorMsg = null,
+                    aiMessages = emptyList(),
+                    aiError = null,
                 )
             }
             onSuccess()
@@ -355,15 +459,15 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun disconnectNodeRed() {
+        sessionEpoch.incrementAndGet()
+        refreshSeq.incrementAndGet()
         viewModelScope.launch {
             prefs.edit()
                 .remove(KEY_NODERED_URL)
                 .putString(KEY_BACKEND_MODE, "local")
                 .remove(KEY_AUTH_TOKEN)
                 .apply()
-            streamManager.release()
-            lastWsUrl = ""
-            lastMjpegUrl = ""
+            resetStreamAndTrackerState()
             val hasUsers = withContext(Dispatchers.IO) { localStore.hasUsers() }
             _uiState.update {
                 it.copy(
@@ -373,7 +477,23 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                     user = null,
                     hasUsers = hasUsers,
                     dashboard = null,
+                    batches = emptyList(),
+                    snapshots = emptyList(),
+                    liveFrame = null,
+                    liveBitmap = null,
+                    mjpegBitmap = null,
+                    mjpegLoaded = false,
+                    mjpegError = false,
+                    sessionCrossedCount = 0,
                     wsConnected = false,
+                    directWsConnected = false,
+                    directWsError = null,
+                    discoveredCameras = emptyList(),
+                    hasScannedCameras = false,
+                    cameraStatusMsg = null,
+                    cameraErrorMsg = null,
+                    aiMessages = emptyList(),
+                    aiError = null,
                 )
             }
         }
@@ -382,7 +502,10 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
     fun refreshAllData() {
         val state = _uiState.value
         val token = state.token ?: return
-        viewModelScope.launch {
+        val epoch = sessionEpoch.get()
+        val seq = refreshSeq.incrementAndGet()
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             _uiState.update { it.copy(loadingData = it.dashboard == null, loadError = null) }
             try {
                 val (dash, batches, snaps) = if (state.backendMode == BackendMode.NODERED) {
@@ -399,6 +522,8 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 }
 
+                if (epoch != sessionEpoch.get() || seq != refreshSeq.get()) return@launch
+
                 syncTrackerWithDashboard(dash)
                 _uiState.update {
                     it.copy(
@@ -410,13 +535,17 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 ensureCameraConnections(dash.cameraConfig)
             } catch (_: UnauthorizedException) {
-                clearSavedAuth()
+                if (epoch == sessionEpoch.get()) {
+                    clearSavedAuth()
+                }
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        loadingData = false,
-                        loadError = e.message ?: "Gagal memuat data",
-                    )
+                if (epoch == sessionEpoch.get() && seq == refreshSeq.get()) {
+                    _uiState.update {
+                        it.copy(
+                            loadingData = false,
+                            loadError = e.message ?: "Gagal memuat data",
+                        )
+                    }
                 }
             }
         }
@@ -428,18 +557,20 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
         val activeBatchId = dash.activeBatch?.id
         val batchCounted = dash.activeBatch?.countedTotal ?: 0
 
-        if (currentBatchId != activeBatchId) {
-            tracker.reset()
-            currentBatchId = activeBatchId
-            pendingCrossedDelta = 0
-            currentLineKey = nextLineKey
-            _uiState.update { it.copy(sessionCrossedCount = batchCounted) }
-        } else {
-            _uiState.update { it.copy(sessionCrossedCount = max(it.sessionCrossedCount, batchCounted)) }
-            if (currentLineKey.isNotEmpty() && currentLineKey != nextLineKey) {
+        synchronized(trackingLock) {
+            if (currentBatchId != activeBatchId) {
                 tracker.reset()
+                currentBatchId = activeBatchId
+                pendingCrossedDelta = 0
+                currentLineKey = nextLineKey
+                _uiState.update { it.copy(sessionCrossedCount = batchCounted) }
+            } else {
+                _uiState.update { it.copy(sessionCrossedCount = max(it.sessionCrossedCount, batchCounted)) }
+                if (currentLineKey.isNotEmpty() && currentLineKey != nextLineKey) {
+                    tracker.reset()
+                }
+                currentLineKey = nextLineKey
             }
-            currentLineKey = nextLineKey
         }
     }
 
@@ -451,11 +582,18 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
             _uiState.update { it.copy(wsConnected = false) }
             return
         }
+        val expectedEpoch = sessionEpoch.get()
         val wsUrl = nodeRedClient.getLiveWsUrl(state.nodeRedUrl, token)
         streamManager.startNodeRedLiveWs(
+            scope = viewModelScope,
             wsUrl = wsUrl,
-            onConnectedChange = { connected -> _uiState.update { it.copy(wsConnected = connected) } },
+            onConnectedChange = { connected ->
+                if (sessionEpoch.get() == expectedEpoch) {
+                    _uiState.update { it.copy(wsConnected = connected) }
+                }
+            },
             onMessageJson = { msg ->
+                if (sessionEpoch.get() != expectedEpoch) return@startNodeRedLiveWs
                 val userId = _uiState.value.user?.id
                 val msgUserId = msg.optInt("userId", -1)
                 if (msgUserId > 0 && userId != null && msgUserId != userId) return@startNodeRedLiveWs
@@ -470,7 +608,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                                 confidenceThreshold = cfg.confidenceThreshold,
                                 coordFormat = cfg.coordFormat,
                             ) ?: return@startNodeRedLiveWs
-                            applyParsedLiveFrame(parsed, source = msg.optString("source", "recamera_ws"))
+                            enqueueParsedLiveFrame(parsed, source = msg.optString("source", "recamera_ws"), expectedEpoch = expectedEpoch)
                         }
                     }
                     "alert:new" -> {
@@ -492,49 +630,77 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun ensureCameraConnections(cfg: CameraConfig, forceReconnect: Boolean = false) {
-        if (forceReconnect || cfg.wsUrl.trim() != lastWsUrl) {
-            lastWsUrl = cfg.wsUrl.trim()
-            if (lastWsUrl.isEmpty()) {
+        val nextWsUrl = cfg.wsUrl.trim()
+        if (forceReconnect || nextWsUrl != lastWsUrl) {
+            lastWsUrl = nextWsUrl
+            synchronized(trackingLock) {
+                tracker.reset()
+            }
+            _uiState.update {
+                it.copy(
+                    liveFrame = null,
+                    liveBitmap = null,
+                    directWsError = if (nextWsUrl.isEmpty()) null else it.directWsError,
+                )
+            }
+            if (nextWsUrl.isEmpty()) {
                 streamManager.stopDirectCameraStream()
                 _uiState.update { it.copy(directWsConnected = false, directWsError = null) }
             } else {
+                val expectedEpoch = sessionEpoch.get()
                 streamManager.startDirectCameraStream(
                     scope = viewModelScope,
-                    wsUrl = lastWsUrl,
+                    wsUrl = nextWsUrl,
                     onConnectedChange = { connected ->
-                        _uiState.update { it.copy(directWsConnected = connected) }
+                        if (sessionEpoch.get() == expectedEpoch) {
+                            _uiState.update { it.copy(directWsConnected = connected) }
+                        }
                     },
                     onError = { err ->
-                        _uiState.update { it.copy(directWsError = err) }
+                        if (sessionEpoch.get() == expectedEpoch) {
+                            _uiState.update { it.copy(directWsError = err) }
+                        }
                     },
                     onPayload = { rawText ->
+                        if (sessionEpoch.get() != expectedEpoch) return@startDirectCameraStream
                         val activeCfg = _uiState.value.dashboard?.cameraConfig ?: return@startDirectCameraStream
                         val parsed = YoloParser.parseRecameraPayload(
                             rawJson = rawText,
                             confidenceThreshold = activeCfg.confidenceThreshold,
                             coordFormat = activeCfg.coordFormat,
                         ) ?: return@startDirectCameraStream
-                        applyParsedLiveFrame(parsed, source = "recamera_ws")
+                        enqueueParsedLiveFrame(parsed, source = "recamera_ws", expectedEpoch = expectedEpoch)
                     },
                 )
             }
         }
 
-        if (forceReconnect || cfg.mjpegUrl.trim() != lastMjpegUrl) {
-            lastMjpegUrl = cfg.mjpegUrl.trim()
+        val nextMjpegUrl = cfg.mjpegUrl.trim()
+        if (forceReconnect || nextMjpegUrl != lastMjpegUrl) {
+            lastMjpegUrl = nextMjpegUrl
             _uiState.update { it.copy(mjpegLoaded = false, mjpegError = false, mjpegBitmap = null) }
-            if (lastMjpegUrl.isNotEmpty()) {
+            if (nextMjpegUrl.isNotEmpty()) {
+                val expectedEpoch = sessionEpoch.get()
                 streamManager.startMjpegStream(
                     scope = viewModelScope,
-                    mjpegUrl = lastMjpegUrl,
+                    mjpegUrl = nextMjpegUrl,
                     onFrameBytes = { bytes ->
-                        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                        if (bmp != null) {
+                        if (sessionEpoch.get() != expectedEpoch) return@startMjpegStream
+                        val bmp = try {
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        } catch (_: OutOfMemoryError) {
+                            null
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (bmp != null && sessionEpoch.get() == expectedEpoch) {
                             _uiState.update { it.copy(mjpegBitmap = bmp.asImageBitmap(), mjpegLoaded = true, mjpegError = false) }
                         }
                     },
                     onStatus = { loaded, error ->
-                        _uiState.update { it.copy(mjpegLoaded = loaded, mjpegError = error) }
+                        if (sessionEpoch.get() == expectedEpoch) {
+                            _uiState.update { it.copy(mjpegLoaded = loaded, mjpegError = error) }
+                        }
                     },
                 )
             } else {
@@ -543,18 +709,39 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private fun applyParsedLiveFrame(parsed: com.example.tracker.ParsedDetectionFrame, source: String) {
+    private fun enqueueParsedLiveFrame(parsed: ParsedDetectionFrame, source: String, expectedEpoch: Long) {
+        viewModelScope.launch(frameDispatcher) {
+            if (expectedEpoch != sessionEpoch.get()) return@launch
+            applyParsedLiveFrame(parsed, source, expectedEpoch)
+        }
+    }
+
+    private fun applyParsedLiveFrame(parsed: ParsedDetectionFrame, source: String, expectedEpoch: Long) {
         val activeCfg = _uiState.value.dashboard?.cameraConfig ?: return
         val direction = YoloParser.normalizeLineDirection(activeCfg.lineDirection, activeCfg.lineOrientation)
         val configuredLine = YoloParser.configToCountingLine(activeCfg)
-        val tracked = tracker.update(parsed.boxes, configuredLine, direction)
-
-        if (tracked.newlyCrossed > 0) {
-            pendingCrossedDelta += tracked.newlyCrossed
-            _uiState.update { it.copy(sessionCrossedCount = it.sessionCrossedCount + tracked.newlyCrossed) }
-        }
 
         val decodedBitmap = parsed.imageBase64?.let { decodeDataUriToImageBitmap(it) }
+        if (expectedEpoch != sessionEpoch.get()) return
+
+        var deltaToSync = 0
+        var shouldSync = false
+        val tracked = synchronized(trackingLock) {
+            val res = tracker.update(parsed.boxes, configuredLine, direction)
+            if (res.newlyCrossed > 0) {
+                pendingCrossedDelta += res.newlyCrossed
+            }
+            val now = System.currentTimeMillis()
+            val hasDelta = pendingCrossedDelta > 0
+            val syncInterval = if (hasDelta) 3000L else 15000L
+            if (now - lastAutoSyncMs >= syncInterval && (hasDelta || res.boxes.isNotEmpty())) {
+                lastAutoSyncMs = now
+                deltaToSync = pendingCrossedDelta
+                pendingCrossedDelta = 0
+                shouldSync = true
+            }
+            res
+        }
 
         val liveState = LiveDetectionState(
             boxes = tracked.boxes,
@@ -575,20 +762,16 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
             source = source,
         )
 
-        _uiState.update {
-            it.copy(
+        _uiState.update { prev ->
+            if (expectedEpoch != sessionEpoch.get()) return@update prev
+            prev.copy(
+                sessionCrossedCount = prev.sessionCrossedCount + tracked.newlyCrossed,
                 liveFrame = liveState,
-                liveBitmap = decodedBitmap ?: it.liveBitmap,
+                liveBitmap = decodedBitmap ?: prev.liveBitmap,
             )
         }
 
-        val now = System.currentTimeMillis()
-        val hasDelta = pendingCrossedDelta > 0
-        val syncInterval = if (hasDelta) 3000L else 15000L
-        if (now - lastAutoSyncMs >= syncInterval && (hasDelta || tracked.boxes.isNotEmpty())) {
-            lastAutoSyncMs = now
-            val deltaToSync = pendingCrossedDelta
-            pendingCrossedDelta = 0
+        if (shouldSync && expectedEpoch == sessionEpoch.get()) {
             syncSnapshotToBackend(
                 boxes = tracked.boxes,
                 lines = listOf(configuredLine),
@@ -597,22 +780,25 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                 inferenceMs = parsed.inferenceMs,
                 fps = parsed.fps,
                 source = source,
+                expectedEpoch = expectedEpoch,
             )
         }
     }
 
     private fun syncSnapshotToBackend(
         boxes: List<DetectedBox>,
-        lines: List<com.example.model.CountingLine>,
+        lines: List<CountingLine>,
         crossedDelta: Int,
         avgConfidence: Double,
         inferenceMs: Double,
         fps: Double,
         source: String,
+        expectedEpoch: Long,
     ) {
         val state = _uiState.value
         val token = state.token ?: return
         viewModelScope.launch {
+            if (expectedEpoch != sessionEpoch.get()) return@launch
             try {
                 if (state.backendMode == BackendMode.NODERED) {
                     nodeRedClient.saveSnapshot(
@@ -638,9 +824,19 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                         )
                     }
                 }
-                refreshAllData()
+                if (expectedEpoch == sessionEpoch.get()) {
+                    refreshAllData()
+                }
+            } catch (_: UnauthorizedException) {
+                if (expectedEpoch == sessionEpoch.get()) {
+                    clearSavedAuth()
+                }
             } catch (_: Exception) {
-                pendingCrossedDelta += crossedDelta
+                if (expectedEpoch == sessionEpoch.get()) {
+                    synchronized(trackingLock) {
+                        pendingCrossedDelta += crossedDelta
+                    }
+                }
             }
         }
     }
@@ -649,6 +845,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
         val frame = _uiState.value.liveFrame ?: return
         val state = _uiState.value
         val token = state.token ?: return
+        val expectedEpoch = sessionEpoch.get()
         viewModelScope.launch {
             _uiState.update { it.copy(savingSnapshot = true) }
             try {
@@ -676,7 +873,17 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                         )
                     }
                 }
-                refreshAllData()
+                if (expectedEpoch == sessionEpoch.get()) {
+                    refreshAllData()
+                }
+            } catch (_: UnauthorizedException) {
+                if (expectedEpoch == sessionEpoch.get()) {
+                    clearSavedAuth()
+                }
+            } catch (e: Exception) {
+                if (expectedEpoch == sessionEpoch.get()) {
+                    _uiState.update { it.copy(loadError = e.message ?: "Gagal menyimpan snapshot") }
+                }
             } finally {
                 _uiState.update { it.copy(savingSnapshot = false) }
             }
@@ -691,6 +898,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
     fun scanCameras() {
         val state = _uiState.value
         val token = state.token ?: return
+        val expectedEpoch = sessionEpoch.get()
         viewModelScope.launch {
             _uiState.update { it.copy(scanningCameras = true, cameraErrorMsg = null) }
             try {
@@ -704,6 +912,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                     emptyList()
                 }
                 val directDevices = streamManager.probeCamera8090()
+                if (expectedEpoch != sessionEpoch.get()) return@launch
                 val merged = serverDevices.toMutableList()
                 for (d in directDevices) {
                     if (merged.none { it.ip == d.ip || it.wsUrl == d.wsUrl }) {
@@ -718,12 +927,14 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        scanningCameras = false,
-                        hasScannedCameras = true,
-                        cameraErrorMsg = e.message ?: "Gagal memindai kamera di sekitar",
-                    )
+                if (expectedEpoch == sessionEpoch.get()) {
+                    _uiState.update {
+                        it.copy(
+                            scanningCameras = false,
+                            hasScannedCameras = true,
+                            cameraErrorMsg = e.message ?: "Gagal memindai kamera di sekitar",
+                        )
+                    }
                 }
             }
         }
@@ -733,6 +944,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
         val state = _uiState.value
         val token = state.token ?: return
         val currentCfg = state.dashboard?.cameraConfig ?: return
+        val expectedEpoch = sessionEpoch.get()
         viewModelScope.launch {
             _uiState.update { it.copy(pairingCameraId = device.deviceId, cameraStatusMsg = null, cameraErrorMsg = null) }
             try {
@@ -748,6 +960,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                 } else {
                     nodeRedClient.pairCamera(state.nodeRedUrl, token, device.deviceId)
                 }
+                if (expectedEpoch != sessionEpoch.get()) return@launch
                 applyUpdatedCameraConfig(updated)
                 ensureCameraConnections(updated, forceReconnect = true)
                 _uiState.update {
@@ -757,11 +970,13 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        pairingCameraId = null,
-                        cameraErrorMsg = e.message ?: "Gagal menghubungkan kamera",
-                    )
+                if (expectedEpoch == sessionEpoch.get()) {
+                    _uiState.update {
+                        it.copy(
+                            pairingCameraId = null,
+                            cameraErrorMsg = e.message ?: "Gagal menghubungkan kamera",
+                        )
+                    }
                 }
             }
         }
@@ -769,6 +984,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
 
     fun saveManualCamera(name: String, wsUrl: String, mjpegUrl: String) {
         val currentCfg = _uiState.value.dashboard?.cameraConfig ?: return
+        val expectedEpoch = sessionEpoch.get()
         viewModelScope.launch {
             _uiState.update { it.copy(cameraStatusMsg = null, cameraErrorMsg = null) }
             try {
@@ -780,17 +996,21 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                         modelName = "Deteksi DOC Prosotan",
                     )
                 )
+                if (expectedEpoch != sessionEpoch.get()) return@launch
                 applyUpdatedCameraConfig(updated)
                 ensureCameraConnections(updated, forceReconnect = true)
                 _uiState.update { it.copy(cameraStatusMsg = "Pengaturan alamat kamera berhasil disimpan.") }
             } catch (e: Exception) {
-                _uiState.update { it.copy(cameraErrorMsg = e.message ?: "Gagal menyimpan pengaturan") }
+                if (expectedEpoch == sessionEpoch.get()) {
+                    _uiState.update { it.copy(cameraErrorMsg = e.message ?: "Gagal menyimpan pengaturan") }
+                }
             }
         }
     }
 
     fun saveCountingLine(orientation: LineOrientation, position: Double, direction: LineDirection, onDone: (String) -> Unit) {
         val currentCfg = _uiState.value.dashboard?.cameraConfig ?: return
+        val expectedEpoch = sessionEpoch.get()
         viewModelScope.launch {
             try {
                 val updated = saveCameraConfigInternal(
@@ -800,17 +1020,21 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                         lineDirection = direction,
                     )
                 )
+                if (expectedEpoch != sessionEpoch.get()) return@launch
                 applyUpdatedCameraConfig(updated)
-                syncTrackerWithDashboard(_uiState.value.dashboard!!)
+                _uiState.value.dashboard?.let { syncTrackerWithDashboard(it) }
                 onDone("Garis hitung & arah prosotan berhasil disimpan ke konfigurasi.")
             } catch (e: Exception) {
-                _uiState.update { it.copy(cameraErrorMsg = e.message ?: "Gagal menyimpan garis hitung") }
+                if (expectedEpoch == sessionEpoch.get()) {
+                    _uiState.update { it.copy(cameraErrorMsg = e.message ?: "Gagal menyimpan garis hitung") }
+                }
             }
         }
     }
 
     fun saveThresholds(confidenceThreshold: Double, targetBoxCapacity: Int, onDone: (String) -> Unit) {
         val currentCfg = _uiState.value.dashboard?.cameraConfig ?: return
+        val expectedEpoch = sessionEpoch.get()
         viewModelScope.launch {
             try {
                 val updated = saveCameraConfigInternal(
@@ -819,10 +1043,13 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                         targetBoxCapacity = targetBoxCapacity,
                     )
                 )
+                if (expectedEpoch != sessionEpoch.get()) return@launch
                 applyUpdatedCameraConfig(updated)
                 onDone("Pengaturan hitungan dan target sesi prosotan berhasil disimpan.")
             } catch (e: Exception) {
-                _uiState.update { it.copy(loadError = e.message ?: "Gagal menyimpan pengaturan") }
+                if (expectedEpoch == sessionEpoch.get()) {
+                    _uiState.update { it.copy(loadError = e.message ?: "Gagal menyimpan pengaturan") }
+                }
             }
         }
     }
@@ -847,6 +1074,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
     fun createBatch(batchCode: String, hatcherySource: String, strain: String, targetCount: Int) {
         val state = _uiState.value
         val token = state.token ?: return
+        val expectedEpoch = sessionEpoch.get()
         viewModelScope.launch {
             try {
                 if (state.backendMode == BackendMode.NODERED) {
@@ -856,9 +1084,13 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                         localStore.createBatch(token, batchCode, hatcherySource, strain, targetCount)
                     }
                 }
-                refreshAllData()
+                if (expectedEpoch == sessionEpoch.get()) {
+                    refreshAllData()
+                }
             } catch (e: Exception) {
-                _uiState.update { it.copy(loadError = e.message ?: "Gagal membuat sesi baru") }
+                if (expectedEpoch == sessionEpoch.get()) {
+                    _uiState.update { it.copy(loadError = e.message ?: "Gagal membuat sesi baru") }
+                }
             }
         }
     }
@@ -866,6 +1098,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
     fun updateBatchStatus(id: Int, status: BatchStatus) {
         val state = _uiState.value
         val token = state.token ?: return
+        val expectedEpoch = sessionEpoch.get()
         viewModelScope.launch {
             try {
                 if (state.backendMode == BackendMode.NODERED) {
@@ -873,9 +1106,13 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                 } else {
                     withContext(Dispatchers.IO) { localStore.updateBatchStatus(token, id, status) }
                 }
-                refreshAllData()
+                if (expectedEpoch == sessionEpoch.get()) {
+                    refreshAllData()
+                }
             } catch (e: Exception) {
-                _uiState.update { it.copy(loadError = e.message ?: "Gagal memperbarui status sesi") }
+                if (expectedEpoch == sessionEpoch.get()) {
+                    _uiState.update { it.copy(loadError = e.message ?: "Gagal memperbarui status sesi") }
+                }
             }
         }
     }
@@ -883,6 +1120,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
     fun deleteBatch(id: Int) {
         val state = _uiState.value
         val token = state.token ?: return
+        val expectedEpoch = sessionEpoch.get()
         viewModelScope.launch {
             try {
                 if (state.backendMode == BackendMode.NODERED) {
@@ -890,9 +1128,13 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                 } else {
                     withContext(Dispatchers.IO) { localStore.deleteBatch(token, id) }
                 }
-                refreshAllData()
+                if (expectedEpoch == sessionEpoch.get()) {
+                    refreshAllData()
+                }
             } catch (e: Exception) {
-                _uiState.update { it.copy(loadError = e.message ?: "Gagal menghapus sesi") }
+                if (expectedEpoch == sessionEpoch.get()) {
+                    _uiState.update { it.copy(loadError = e.message ?: "Gagal menghapus sesi") }
+                }
             }
         }
     }
@@ -900,6 +1142,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
     fun markAllAlertsRead() {
         val state = _uiState.value
         val token = state.token ?: return
+        val expectedEpoch = sessionEpoch.get()
         viewModelScope.launch {
             try {
                 if (state.backendMode == BackendMode.NODERED) {
@@ -907,14 +1150,16 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                 } else {
                     withContext(Dispatchers.IO) { localStore.markAllAlertsRead(token) }
                 }
-                _uiState.update { prev ->
-                    val dash = prev.dashboard ?: return@update prev
-                    prev.copy(
-                        dashboard = dash.copy(
-                            unreadAlertsCount = 0,
-                            alerts = dash.alerts.map { it.copy(isRead = true) },
+                if (expectedEpoch == sessionEpoch.get()) {
+                    _uiState.update { prev ->
+                        val dash = prev.dashboard ?: return@update prev
+                        prev.copy(
+                            dashboard = dash.copy(
+                                unreadAlertsCount = 0,
+                                alerts = dash.alerts.map { it.copy(isRead = true) },
+                            )
                         )
-                    )
+                    }
                 }
             } catch (_: Exception) {
                 // ignore
@@ -954,7 +1199,8 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
         val state = _uiState.value
         if (trimmed.isEmpty() || state.aiLoading) return
 
-        val timeFmt = SimpleDateFormat("HH:mm", Locale("id", "ID")).format(Date())
+        val expectedEpoch = sessionEpoch.get()
+        val timeFmt = DateTimeCompat.formatNowHHmm()
         val hasFrame = state.aiIncludeFrame && state.liveFrame?.imageBase64 != null
         val userMsg = ChatMessage(
             id = "${System.currentTimeMillis()}-u",
@@ -983,7 +1229,8 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                     activeBatch = state.dashboard?.activeBatch,
                     includeFrame = state.aiIncludeFrame,
                 )
-                val replyTime = SimpleDateFormat("HH:mm", Locale("id", "ID")).format(Date())
+                if (expectedEpoch != sessionEpoch.get()) return@launch
+                val replyTime = DateTimeCompat.formatNowHHmm()
                 val aiMsg = ChatMessage(
                     id = "${System.currentTimeMillis()}-a",
                     isUser = false,
@@ -998,11 +1245,13 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        aiLoading = false,
-                        aiError = e.message ?: "Gagal terhubung ke AI Assistant",
-                    )
+                if (expectedEpoch == sessionEpoch.get()) {
+                    _uiState.update {
+                        it.copy(
+                            aiLoading = false,
+                            aiError = e.message ?: "Gagal terhubung ke AI Assistant",
+                        )
+                    }
                 }
             }
         }
@@ -1014,6 +1263,8 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
             val bytes = Base64.decode(base64Part, Base64.DEFAULT)
             val bitmap: Bitmap? = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             bitmap?.asImageBitmap()
+        } catch (_: OutOfMemoryError) {
+            null
         } catch (_: Exception) {
             null
         }
@@ -1021,6 +1272,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
 
     override fun onCleared() {
         super.onCleared()
+        sessionEpoch.incrementAndGet()
         streamManager.release()
     }
 

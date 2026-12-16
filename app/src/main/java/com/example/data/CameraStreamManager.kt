@@ -12,6 +12,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -22,15 +24,23 @@ import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 class CameraStreamManager(
     private val okHttpClient: OkHttpClient,
     private val nodeRedClient: NodeRedApiClient,
 ) {
+    private val streamLock = Any()
+    private val directGeneration = AtomicLong(0L)
+    private val nodeRedGeneration = AtomicLong(0L)
+    private val mjpegGeneration = AtomicLong(0L)
+
     private var directWs: WebSocket? = null
     private var directReconnectJob: Job? = null
     private var nodeRedWs: WebSocket? = null
+    private var nodeRedReconnectJob: Job? = null
     private var mjpegJob: Job? = null
+    private var activeMjpegCall: Call? = null
 
     fun startDirectCameraStream(
         scope: CoroutineScope,
@@ -39,20 +49,41 @@ class CameraStreamManager(
         onError: (String?) -> Unit,
         onPayload: (String) -> Unit,
     ) {
-        stopDirectCameraStream()
         val trimmed = wsUrl.trim()
-        if (trimmed.isEmpty()) return
+        val gen: Long
+        synchronized(streamLock) {
+            gen = directGeneration.incrementAndGet()
+            directReconnectJob?.cancel()
+            directReconnectJob = null
+            directWs?.cancel()
+            directWs = null
+        }
+        if (trimmed.isEmpty()) {
+            onConnectedChange(false)
+            onError(null)
+            return
+        }
 
-        var disposed = false
+        fun scheduleReconnect(connectFn: () -> Unit) {
+            synchronized(streamLock) {
+                if (directGeneration.get() != gen) return
+                directReconnectJob?.cancel()
+                directReconnectJob = scope.launch {
+                    delay(5000L)
+                    if (isActive && directGeneration.get() == gen) {
+                        connectFn()
+                    }
+                }
+            }
+        }
 
         fun connect() {
-            if (disposed) return
-            directReconnectJob?.cancel()
+            if (directGeneration.get() != gen) return
             try {
                 val request = Request.Builder().url(trimmed).build()
-                directWs = okHttpClient.newWebSocket(request, object : WebSocketListener() {
+                val ws = okHttpClient.newWebSocket(request, object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
-                        if (disposed) {
+                        if (directGeneration.get() != gen) {
                             webSocket.close(1000, null)
                             return
                         }
@@ -61,11 +92,11 @@ class CameraStreamManager(
                     }
 
                     override fun onMessage(webSocket: WebSocket, text: String) {
-                        if (!disposed) onPayload(text)
+                        if (directGeneration.get() == gen) onPayload(text)
                     }
 
                     override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                        if (!disposed) onPayload(bytes.utf8())
+                        if (directGeneration.get() == gen) onPayload(bytes.utf8())
                     }
 
                     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -73,34 +104,38 @@ class CameraStreamManager(
                     }
 
                     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                        if (disposed) return
+                        if (directGeneration.get() != gen) return
                         onConnectedChange(false)
-                        directReconnectJob = scope.launch {
-                            delay(5000)
-                            if (isActive && !disposed) connect()
-                        }
+                        scheduleReconnect { connect() }
                     }
 
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                        if (disposed) return
+                        if (directGeneration.get() != gen) return
                         onConnectedChange(false)
                         onError("Tidak dapat terhubung ke kamera. Pastikan berada di Wi-Fi yang sama.")
-                        directReconnectJob = scope.launch {
-                            delay(5000)
-                            if (isActive && !disposed) connect()
-                        }
+                        scheduleReconnect { connect() }
                     }
                 })
+                synchronized(streamLock) {
+                    if (directGeneration.get() != gen) {
+                        ws.cancel()
+                    } else {
+                        directWs = ws
+                    }
+                }
             } catch (_: Exception) {
-                onConnectedChange(false)
-                onError("Alamat koneksi kamera tidak valid.")
+                if (directGeneration.get() == gen) {
+                    onConnectedChange(false)
+                    onError("Alamat koneksi kamera tidak valid.")
+                }
             }
         }
 
         connect()
     }
 
-    fun stopDirectCameraStream() {
+    fun stopDirectCameraStream() = synchronized(streamLock) {
+        directGeneration.incrementAndGet()
         directReconnectJob?.cancel()
         directReconnectJob = null
         directWs?.close(1000, "Stopped")
@@ -108,44 +143,95 @@ class CameraStreamManager(
     }
 
     fun startNodeRedLiveWs(
+        scope: CoroutineScope,
         wsUrl: String?,
         onConnectedChange: (Boolean) -> Unit,
         onMessageJson: (JSONObject) -> Unit,
     ) {
-        stopNodeRedLiveWs()
-        if (wsUrl.isNullOrBlank()) {
+        val gen: Long
+        synchronized(streamLock) {
+            gen = nodeRedGeneration.incrementAndGet()
+            nodeRedReconnectJob?.cancel()
+            nodeRedReconnectJob = null
+            nodeRedWs?.cancel()
+            nodeRedWs = null
+        }
+        val trimmed = wsUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) {
             onConnectedChange(false)
             return
         }
-        try {
-            val request = Request.Builder().url(wsUrl).build()
-            nodeRedWs = okHttpClient.newWebSocket(request, object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    onConnectedChange(true)
-                }
 
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    try {
-                        onMessageJson(JSONObject(text))
-                    } catch (_: Exception) {
-                        // ignore malformed message
+        fun scheduleReconnect(connectFn: () -> Unit) {
+            synchronized(streamLock) {
+                if (nodeRedGeneration.get() != gen) return
+                nodeRedReconnectJob?.cancel()
+                nodeRedReconnectJob = scope.launch {
+                    delay(5000L)
+                    if (isActive && nodeRedGeneration.get() == gen) {
+                        connectFn()
                     }
                 }
-
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    onConnectedChange(false)
-                }
-
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    onConnectedChange(false)
-                }
-            })
-        } catch (_: Exception) {
-            onConnectedChange(false)
+            }
         }
+
+        fun connect() {
+            if (nodeRedGeneration.get() != gen) return
+            try {
+                val request = Request.Builder().url(trimmed).build()
+                val ws = okHttpClient.newWebSocket(request, object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        if (nodeRedGeneration.get() != gen) {
+                            webSocket.close(1000, null)
+                            return
+                        }
+                        onConnectedChange(true)
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        if (nodeRedGeneration.get() != gen) return
+                        try {
+                            onMessageJson(JSONObject(text))
+                        } catch (_: Exception) {
+                            // ignore malformed ws payload
+                        }
+                    }
+
+                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                        webSocket.close(code, reason)
+                    }
+
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        if (nodeRedGeneration.get() != gen) return
+                        onConnectedChange(false)
+                        scheduleReconnect { connect() }
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        if (nodeRedGeneration.get() != gen) return
+                        onConnectedChange(false)
+                        scheduleReconnect { connect() }
+                    }
+                })
+                synchronized(streamLock) {
+                    if (nodeRedGeneration.get() != gen) {
+                        ws.cancel()
+                    } else {
+                        nodeRedWs = ws
+                    }
+                }
+            } catch (_: Exception) {
+                if (nodeRedGeneration.get() == gen) onConnectedChange(false)
+            }
+        }
+
+        connect()
     }
 
-    fun stopNodeRedLiveWs() {
+    fun stopNodeRedLiveWs() = synchronized(streamLock) {
+        nodeRedGeneration.incrementAndGet()
+        nodeRedReconnectJob?.cancel()
+        nodeRedReconnectJob = null
         nodeRedWs?.close(1000, "Stopped")
         nodeRedWs = null
     }
@@ -156,33 +242,49 @@ class CameraStreamManager(
         onFrameBytes: (ByteArray) -> Unit,
         onStatus: (loaded: Boolean, error: Boolean) -> Unit,
     ) {
-        stopMjpegStream()
         val trimmed = mjpegUrl.trim()
-        if (trimmed.isEmpty()) {
-            onStatus(false, false)
+        val gen: Long
+        synchronized(streamLock) {
+            gen = mjpegGeneration.incrementAndGet()
+            activeMjpegCall?.cancel()
+            activeMjpegCall = null
+            mjpegJob?.cancel()
+            mjpegJob = null
+        }
+        val httpUrl = trimmed.toHttpUrlOrNull()
+        if (trimmed.isEmpty() || httpUrl == null) {
+            onStatus(false, trimmed.isNotEmpty())
             return
         }
-        mjpegJob = scope.launch(Dispatchers.IO) {
+
+        val job = scope.launch(Dispatchers.IO) {
             val mjpegClient = okHttpClient.newBuilder()
                 .readTimeout(15, TimeUnit.SECONDS)
                 .build()
+            val call = mjpegClient.newCall(Request.Builder().url(httpUrl).build())
+            synchronized(streamLock) {
+                if (mjpegGeneration.get() != gen) {
+                    call.cancel()
+                    return@launch
+                }
+                activeMjpegCall = call
+            }
             try {
-                val req = Request.Builder().url(trimmed).build()
-                mjpegClient.newCall(req).execute().use { res ->
+                call.execute().use { res ->
                     if (!res.isSuccessful) {
-                        onStatus(false, true)
+                        if (mjpegGeneration.get() == gen) onStatus(false, true)
                         return@launch
                     }
                     val body = res.body ?: run {
-                        onStatus(false, true)
+                        if (mjpegGeneration.get() == gen) onStatus(false, true)
                         return@launch
                     }
                     val input = BufferedInputStream(body.byteStream(), 16 * 1024)
-                    val buffer = ByteArrayOutputStream()
+                    val buffer = ByteArrayOutputStream(64 * 1024)
                     var prevByte = -1
                     var inJpeg = false
                     var reportedLoaded = false
-                    while (isActive) {
+                    while (isActive && mjpegGeneration.get() == gen) {
                         val b = input.read()
                         if (b == -1) break
                         if (!inJpeg) {
@@ -197,7 +299,7 @@ class CameraStreamManager(
                             if (prevByte == 0xFF && b == 0xD9) {
                                 inJpeg = false
                                 val jpeg = buffer.toByteArray()
-                                if (jpeg.size > 128) {
+                                if (jpeg.size > 128 && mjpegGeneration.get() == gen) {
                                     if (!reportedLoaded) {
                                         reportedLoaded = true
                                         onStatus(true, false)
@@ -213,12 +315,33 @@ class CameraStreamManager(
                     }
                 }
             } catch (_: Exception) {
-                if (isActive) onStatus(false, true)
+                if (isActive && mjpegGeneration.get() == gen) onStatus(false, true)
+            } finally {
+                synchronized(streamLock) {
+                    if (activeMjpegCall === call) activeMjpegCall = null
+                }
+            }
+        }
+        job.invokeOnCompletion {
+            synchronized(streamLock) {
+                if (mjpegGeneration.get() != gen) {
+                    activeMjpegCall?.cancel()
+                }
+            }
+        }
+        synchronized(streamLock) {
+            if (mjpegGeneration.get() == gen) {
+                mjpegJob = job
+            } else {
+                job.cancel()
             }
         }
     }
 
-    fun stopMjpegStream() {
+    fun stopMjpegStream() = synchronized(streamLock) {
+        mjpegGeneration.incrementAndGet()
+        activeMjpegCall?.cancel()
+        activeMjpegCall = null
         mjpegJob?.cancel()
         mjpegJob = null
     }
@@ -248,7 +371,6 @@ class CameraStreamManager(
                         }
                     })
                     val ok = withTimeoutOrNull(1300L) { deferred.await() } == true
-                    ws.cancel()
                     if (!ok) return@async null
                     DiscoveredCameraClient(
                         deviceId = "android_${cand.ip.replace('.', '_')}",
@@ -261,8 +383,9 @@ class CameraStreamManager(
                         signalNote = cand.note,
                     )
                 } catch (_: Exception) {
-                    ws?.cancel()
                     null
+                } finally {
+                    ws?.cancel()
                 }
             }
         }.awaitAll().filterNotNull()

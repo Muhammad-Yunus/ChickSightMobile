@@ -73,7 +73,9 @@ class ChickSightAiRepository(
             } else {
                 appendLine("• Belum ada sesi DOC aktif.")
             }
-            appendLine("• Kecepatan kamera: ${"%.1f".format(fps)} FPS · Akurasi rata-rata: ${"%.1f".format(conf)}%")
+            val safeFps = if (fps.isFinite()) fps else 0.0
+            val safeConf = if (conf.isFinite()) conf else 0.0
+            appendLine("• Kecepatan kamera: ${"%.1f".format(java.util.Locale.US, safeFps)} FPS · Akurasi rata-rata: ${"%.1f".format(java.util.Locale.US, safeConf)}%")
             appendLine()
             append("Untuk analisis Gemini langsung di mode lokal, aktifkan Firebase AI Logic atau hubungkan ke server Node-RED dengan GEMINI_API_KEY aktif.")
         }

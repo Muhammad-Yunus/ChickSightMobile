@@ -108,9 +108,7 @@ import com.example.ui.theme.CanaryYellow
 import com.example.ui.theme.ChuteLime
 import com.example.ui.theme.ChuteLimeStroke
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import com.example.util.DateTimeCompat
 import java.util.Locale
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -148,19 +146,42 @@ fun CameraCalibrationView(
     onDisconnectNodeRed: () -> Unit,
 ) {
     var showManual by remember { mutableStateOf(false) }
-    var camName by remember(config.name) { mutableStateOf(config.name) }
-    var wsUrl by remember(config.wsUrl) { mutableStateOf(config.wsUrl) }
-    var mjpegUrl by remember(config.mjpegUrl) { mutableStateOf(config.mjpegUrl) }
+    var manualDirty by remember { mutableStateOf(false) }
+    var camName by remember { mutableStateOf(config.name) }
+    var wsUrl by remember { mutableStateOf(config.wsUrl) }
+    var mjpegUrl by remember { mutableStateOf(config.mjpegUrl) }
 
-    var serverInput by remember(nodeRedUrl) { mutableStateOf(nodeRedUrl.ifBlank { "http://192.168.42.1:1880" }) }
+    LaunchedEffect(config.name, config.wsUrl, config.mjpegUrl) {
+        if (!manualDirty) {
+            camName = config.name
+            wsUrl = config.wsUrl
+            mjpegUrl = config.mjpegUrl
+        }
+    }
+
+    var serverInputDirty by remember { mutableStateOf(false) }
+    var serverInput by remember { mutableStateOf(nodeRedUrl.ifBlank { "http://192.168.42.1:1880" }) }
+    LaunchedEffect(nodeRedUrl) {
+        if (!serverInputDirty && nodeRedUrl.isNotBlank()) {
+            serverInput = nodeRedUrl
+        }
+    }
 
     val initialDir = YoloParser.normalizeLineDirection(config.lineDirection, config.lineOrientation)
-    var lineOrientation by remember(config) { mutableStateOf(YoloParser.getOrientationForDirection(initialDir)) }
-    var lineDirection by remember(config) { mutableStateOf(initialDir) }
-    var linePosition by remember(config) {
-        mutableDoubleStateOf(config.linePosition.coerceIn(0.1, 0.9))
-    }
+    var lineDirty by remember(config.id) { mutableStateOf(false) }
+    var lineOrientation by remember { mutableStateOf(YoloParser.getOrientationForDirection(initialDir)) }
+    var lineDirection by remember { mutableStateOf(initialDir) }
+    var linePosition by remember { mutableDoubleStateOf(config.linePosition.coerceIn(0.1, 0.9)) }
     var lineSavedMsg by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(config.lineOrientation, config.lineDirection, config.linePosition) {
+        if (!lineDirty) {
+            val normalizedDir = YoloParser.normalizeLineDirection(config.lineDirection, config.lineOrientation)
+            lineOrientation = YoloParser.getOrientationForDirection(normalizedDir)
+            lineDirection = normalizedDir
+            linePosition = config.linePosition.coerceIn(0.1, 0.9)
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (!hasScannedCameras && !scanningCameras) {
@@ -501,7 +522,7 @@ fun CameraCalibrationView(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             value = camName,
-                            onValueChange = { camName = it },
+                            onValueChange = { camName = it; manualDirty = true },
                             label = { Text("Nama Kamera") },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
@@ -511,7 +532,7 @@ fun CameraCalibrationView(
                         )
                         OutlinedTextField(
                             value = wsUrl,
-                            onValueChange = { wsUrl = it },
+                            onValueChange = { wsUrl = it; manualDirty = true },
                             label = { Text("Alamat WebSocket Kamera") },
                             placeholder = { Text("ws://192.168.42.1:8090") },
                             singleLine = true,
@@ -523,7 +544,7 @@ fun CameraCalibrationView(
                         )
                         OutlinedTextField(
                             value = mjpegUrl,
-                            onValueChange = { mjpegUrl = it },
+                            onValueChange = { mjpegUrl = it; manualDirty = true },
                             label = { Text("Alamat Video MJPEG (Opsional)") },
                             placeholder = { Text("http://192.168.42.1:8080/?action=stream") },
                             singleLine = true,
@@ -534,7 +555,10 @@ fun CameraCalibrationView(
                                 .testTag("camera_manual_mjpeg_input"),
                         )
                         Button(
-                            onClick = { onSaveManualCamera(camName, wsUrl, mjpegUrl) },
+                            onClick = {
+                                manualDirty = false
+                                onSaveManualCamera(camName, wsUrl, mjpegUrl)
+                            },
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(containerColor = CanaryYellow, contentColor = Color(0xFF0A0A0A)),
                             modifier = Modifier
@@ -586,9 +610,13 @@ fun CameraCalibrationView(
 
                 // Touch-draggable Calibration Canvas
                 val previewLine = YoloParser.configToCountingLine(lineOrientation, linePosition, lineDirection)
-                val aspectRatio = if (liveFrame != null && liveFrame.frameWidth > 0 && liveFrame.frameHeight > 0) {
-                    (liveFrame.frameWidth.toFloat() / liveFrame.frameHeight.toFloat()).coerceIn(0.6f, 2.0f)
-                } else 4f / 3f
+                val aspectRatio = when {
+                    displayBitmap != null && displayBitmap.width > 0 && displayBitmap.height > 0 ->
+                        (displayBitmap.width.toFloat() / displayBitmap.height.toFloat()).coerceIn(0.6f, 2.0f)
+                    liveFrame != null && liveFrame.frameWidth > 0 && liveFrame.frameHeight > 0 ->
+                        (liveFrame.frameWidth.toFloat() / liveFrame.frameHeight.toFloat()).coerceIn(0.6f, 2.0f)
+                    else -> 4f / 3f
+                }
 
                 Box(
                     modifier = Modifier
@@ -605,6 +633,7 @@ fun CameraCalibrationView(
                                     offset.y / size.height.toFloat().coerceAtLeast(1f)
                                 }
                                 linePosition = ((raw.toDouble().coerceIn(0.1, 0.9)) * 100.0).roundToInt() / 100.0
+                                lineDirty = true
                                 lineSavedMsg = null
                             }
                         }
@@ -617,6 +646,7 @@ fun CameraCalibrationView(
                                     change.position.y / size.height.toFloat().coerceAtLeast(1f)
                                 }
                                 linePosition = ((raw.toDouble().coerceIn(0.1, 0.9)) * 100.0).roundToInt() / 100.0
+                                lineDirty = true
                                 lineSavedMsg = null
                             }
                         },
@@ -729,6 +759,7 @@ fun CameraCalibrationView(
                                 .clickable {
                                     lineOrientation = LineOrientation.HORIZONTAL
                                     lineDirection = LineDirection.TOP_TO_BOTTOM
+                                    lineDirty = true
                                     lineSavedMsg = null
                                 }
                                 .testTag("line_orient_horizontal"),
@@ -753,6 +784,7 @@ fun CameraCalibrationView(
                                 .clickable {
                                     lineOrientation = LineOrientation.VERTICAL
                                     lineDirection = LineDirection.LEFT_TO_RIGHT
+                                    lineDirty = true
                                     lineSavedMsg = null
                                 }
                                 .testTag("line_orient_vertical"),
@@ -800,6 +832,7 @@ fun CameraCalibrationView(
                                     .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
                                     .clickable {
                                         lineDirection = dir
+                                        lineDirty = true
                                         lineSavedMsg = null
                                     }
                                     .testTag("line_dir_${dir.wireValue}"),
@@ -848,6 +881,7 @@ fun CameraCalibrationView(
                         value = linePosition.toFloat(),
                         onValueChange = {
                             linePosition = ((it.toDouble().coerceIn(0.1, 0.9)) * 100.0).roundToInt() / 100.0
+                            lineDirty = true
                             lineSavedMsg = null
                         },
                         valueRange = 0.1f..0.9f,
@@ -877,6 +911,7 @@ fun CameraCalibrationView(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
+                            lineDirty = false
                             onSaveLineConfig(lineOrientation, linePosition, lineDirection) { msg ->
                                 lineSavedMsg = msg
                             }
@@ -895,6 +930,7 @@ fun CameraCalibrationView(
                             lineOrientation = LineOrientation.HORIZONTAL
                             lineDirection = LineDirection.TOP_TO_BOTTOM
                             linePosition = 0.55
+                            lineDirty = true
                             lineSavedMsg = null
                         },
                         shape = CircleShape,
@@ -999,7 +1035,7 @@ fun CameraCalibrationView(
 
                 OutlinedTextField(
                     value = serverInput,
-                    onValueChange = { serverInput = it },
+                    onValueChange = { serverInput = it; serverInputDirty = true },
                     placeholder = { Text("http://192.168.1.50:1880") },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
@@ -1020,7 +1056,10 @@ fun CameraCalibrationView(
                 ) {
                     if (backendMode == BackendMode.NODERED) {
                         TextButton(
-                            onClick = onDisconnectNodeRed,
+                            onClick = {
+                                serverInputDirty = false
+                                onDisconnectNodeRed()
+                            },
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("camera_nodered_disconnect_button"),
@@ -1030,7 +1069,10 @@ fun CameraCalibrationView(
                         Spacer(modifier = Modifier.width(8.dp))
                     }
                     Button(
-                        onClick = { onConnectNodeRed(serverInput) {} },
+                        onClick = {
+                            serverInputDirty = false
+                            onConnectNodeRed(serverInput) {}
+                        },
                         enabled = !connectingServer && serverInput.isNotBlank(),
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = CanaryYellow, contentColor = Color(0xFF0A0A0A)),
@@ -1058,7 +1100,14 @@ fun BatchesView(
     var batchCode by remember { mutableStateOf("") }
     var hatcherySource by remember { mutableStateOf("Prosotan Jalur 1") }
     var strain by remember { mutableStateOf("Broiler Cobb 500") }
-    var targetText by remember(defaultCapacity) { mutableStateOf(defaultCapacity.toString()) }
+    var targetDirty by remember { mutableStateOf(false) }
+    var targetText by remember { mutableStateOf(defaultCapacity.toString()) }
+
+    LaunchedEffect(defaultCapacity) {
+        if (!targetDirty) {
+            targetText = defaultCapacity.toString()
+        }
+    }
 
     val filtered = remember(batches, searchQuery) {
         val q = searchQuery.trim().lowercase(Locale.ROOT)
@@ -1125,7 +1174,10 @@ fun BatchesView(
                 ) {
                     OutlinedTextField(
                         value = targetText,
-                        onValueChange = { targetText = it.filter { ch -> ch.isDigit() } },
+                        onValueChange = {
+                            targetText = it.filter { ch -> ch.isDigit() }
+                            targetDirty = true
+                        },
                         label = { Text("Target Ekor") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1137,6 +1189,7 @@ fun BatchesView(
                     Button(
                         onClick = {
                             val target = targetText.toIntOrNull()?.coerceIn(1, 2000) ?: defaultCapacity
+                            targetDirty = false
                             onCreateBatch(batchCode, hatcherySource, strain, target)
                             batchCode = ""
                         },
@@ -1276,9 +1329,17 @@ fun ThresholdsView(
     config: CameraConfig,
     onSaveThresholds: (Double, Int, (String) -> Unit) -> Unit,
 ) {
-    var conf by remember(config.confidenceThreshold) { mutableFloatStateOf(config.confidenceThreshold.toFloat()) }
-    var capacityText by remember(config.targetBoxCapacity) { mutableStateOf(config.targetBoxCapacity.toString()) }
+    var dirty by remember(config.id) { mutableStateOf(false) }
+    var conf by remember { mutableFloatStateOf(config.confidenceThreshold.toFloat()) }
+    var capacityText by remember { mutableStateOf(config.targetBoxCapacity.toString()) }
     var savedMsg by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(config.confidenceThreshold, config.targetBoxCapacity) {
+        if (!dirty) {
+            conf = config.confidenceThreshold.toFloat()
+            capacityText = config.targetBoxCapacity.toString()
+        }
+    }
 
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -1328,7 +1389,7 @@ fun ThresholdsView(
                 }
                 Slider(
                     value = conf,
-                    onValueChange = { conf = it; savedMsg = null },
+                    onValueChange = { conf = it; dirty = true; savedMsg = null },
                     valueRange = 0.15f..0.95f,
                     colors = SliderDefaults.colors(
                         thumbColor = CanaryAmber,
@@ -1341,7 +1402,7 @@ fun ThresholdsView(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(
                     value = capacityText,
-                    onValueChange = { capacityText = it.filter { ch -> ch.isDigit() }; savedMsg = null },
+                    onValueChange = { capacityText = it.filter { ch -> ch.isDigit() }; dirty = true; savedMsg = null },
                     label = { Text("Target Ekor per Sesi / Wadah Penampung") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1361,6 +1422,7 @@ fun ThresholdsView(
             Button(
                 onClick = {
                     val cap = capacityText.toIntOrNull()?.coerceIn(1, 2000) ?: config.targetBoxCapacity
+                    dirty = false
                     onSaveThresholds(conf.toDouble(), cap) { msg ->
                         savedMsg = msg
                     }
@@ -1383,9 +1445,6 @@ fun DetectionLogsView(
     searchQuery: String,
     onExportCsv: () -> Unit,
 ) {
-    val dateFormatter = remember {
-        DateTimeFormatter.ofPattern("dd MMM HH:mm:ss", Locale("id", "ID")).withZone(ZoneId.systemDefault())
-    }
 
     val filtered = remember(snapshots, searchQuery) {
         val q = searchQuery.trim().lowercase(Locale.ROOT)
@@ -1444,12 +1503,10 @@ fun DetectionLogsView(
                 )
             } else {
                 filtered.forEach { snap ->
-                    val timeStr = try {
-                        dateFormatter.format(Instant.parse(snap.recordedAt))
-                    } catch (_: Exception) {
-                        snap.recordedAt
-                    }
+                    val timeStr = DateTimeCompat.formatLogTimestamp(snap.recordedAt)
                     val srcStr = if (snap.source == "manual_snapshot") "Simpan Operator" else "Kamera Otomatis"
+                    val safeConf = if (snap.avgConfidence.isFinite()) snap.avgConfidence.roundToInt() else 0
+                    val safeMs = if (snap.inferenceMs.isFinite()) snap.inferenceMs.roundToInt() else 0
 
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -1486,7 +1543,7 @@ fun DetectionLogsView(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
-                                    text = "Akurasi ${snap.avgConfidence.roundToInt()}% · ${snap.inferenceMs.roundToInt()}ms",
+                                    text = "Akurasi $safeConf% · ${safeMs}ms",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

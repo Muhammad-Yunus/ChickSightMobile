@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -192,7 +193,12 @@ private fun ChickSightMainShell(
     var alertsOpen by remember { mutableStateOf(false) }
     var accountMenuOpen by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = uiState.activeSection != NavSection.OVERVIEW && !uiState.aiChatOpen && !alertsOpen) {
+    BackHandler(enabled = searchExpanded && !uiState.aiChatOpen && !alertsOpen) {
+        viewModel.setSearchQuery("")
+        searchExpanded = false
+    }
+
+    BackHandler(enabled = uiState.activeSection != NavSection.OVERVIEW && !uiState.aiChatOpen && !alertsOpen && !searchExpanded) {
         viewModel.setActiveSection(NavSection.OVERVIEW)
     }
 
@@ -662,7 +668,7 @@ private fun ChickSightMainShell(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(300.dp)
+                        .heightIn(min = 80.dp, max = 340.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -728,7 +734,7 @@ private fun OverviewBentoDashboard(
     viewModel: ChickSightViewModel,
 ) {
     val dash = uiState.dashboard ?: return
-    val frameCount = uiState.liveFrame?.totalCount ?: 0
+    val frameCount = uiState.liveFrame?.totalCount ?: dash.latestSnapshot?.totalCount ?: 0
     val sessionCrossed = max(uiState.sessionCrossedCount, dash.activeBatch?.countedTotal ?: 0)
     val todayTotal = dash.todayTotalCounted
     val targetCap = dash.activeBatch?.targetCount ?: dash.cameraConfig.targetBoxCapacity
@@ -763,15 +769,13 @@ private fun OverviewBentoDashboard(
                     onOpenCameraSetup = { viewModel.setActiveSection(NavSection.CAMERA) },
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    InferencePerformanceCard(
-                        latestMs = latestMs,
-                        latestFps = latestFps,
-                        latestConf = latestConf,
-                        recentSnapshots = dash.recentSnapshots,
-                        onOpenThresholds = { viewModel.setActiveSection(NavSection.THRESHOLDS) },
-                    )
-                }
+                InferencePerformanceCard(
+                    latestMs = latestMs,
+                    latestFps = latestFps,
+                    latestConf = latestConf,
+                    recentSnapshots = dash.recentSnapshots,
+                    onOpenThresholds = { viewModel.setActiveSection(NavSection.THRESHOLDS) },
+                )
                 ConfidenceTimelineCard(
                     latestConf = latestConf,
                     recentSnapshots = dash.recentSnapshots,

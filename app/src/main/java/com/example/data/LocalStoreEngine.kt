@@ -15,25 +15,23 @@ import com.example.model.LineDirection
 import com.example.model.LineOrientation
 import com.example.model.UserProfile
 import com.example.tracker.YoloParser
+import com.example.util.DateTimeCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 class UnauthorizedException(message: String = "Sesi berakhir, silakan masuk kembali.") : Exception(message)
 
-class LocalStoreEngine(context: Context) {
+class LocalStoreEngine internal constructor(
+    private val storeFile: File,
+) {
+    constructor(context: Context) : this(File(context.filesDir, "chicksight_local_store_v2.json"))
 
-    private val storeFile = File(context.filesDir, "chicksight_local_store_v2.json")
     private val lock = Any()
     private val random = SecureRandom()
 
@@ -47,7 +45,13 @@ class LocalStoreEngine(context: Context) {
     }
 
     private fun writeRoot(root: JSONObject) {
-        storeFile.writeText(root.toString())
+        storeFile.parentFile?.mkdirs()
+        val tmp = File(storeFile.parentFile, "${storeFile.name}.tmp")
+        tmp.writeText(root.toString())
+        if (!tmp.renameTo(storeFile)) {
+            storeFile.writeText(tmp.readText())
+            tmp.delete()
+        }
     }
 
     private fun emptyRoot(): JSONObject = JSONObject().apply {
@@ -99,12 +103,13 @@ class LocalStoreEngine(context: Context) {
     private fun authenticate(root: JSONObject, token: String?): JSONObject? {
         if (token.isNullOrBlank()) return null
         val tokenHash = sha256Hex(token)
-        val nowIso = Instant.now().toString()
+        val nowMs = System.currentTimeMillis()
         val sessions = root.optJSONArray("sessions") ?: return null
         var matchedUserId: Int? = null
         for (i in 0 until sessions.length()) {
             val s = sessions.optJSONObject(i) ?: continue
-            if (s.optString("tokenHash") == tokenHash && s.optString("expiresAt") > nowIso) {
+            val expMs = DateTimeCompat.parseIsoMillis(s.optString("expiresAt")) ?: 0L
+            if (s.optString("tokenHash") == tokenHash && expMs > nowMs) {
                 matchedUserId = s.optInt("userId", -1)
                 break
             }
@@ -116,6 +121,18 @@ class LocalStoreEngine(context: Context) {
             if (u.optInt("id", -1) == matchedUserId) return u
         }
         return null
+    }
+
+    private fun pruneExpiredSessions(root: JSONObject) {
+        val nowMs = System.currentTimeMillis()
+        val sessions = root.optJSONArray("sessions") ?: return
+        val kept = JSONArray()
+        for (i in 0 until sessions.length()) {
+            val s = sessions.optJSONObject(i) ?: continue
+            val expMs = DateTimeCompat.parseIsoMillis(s.optString("expiresAt")) ?: 0L
+            if (expMs > nowMs) kept.put(s)
+        }
+        root.put("sessions", kept)
     }
 
     private fun getOrCreateCameraConfigObj(root: JSONObject, userId: Int): JSONObject {
@@ -143,7 +160,7 @@ class LocalStoreEngine(context: Context) {
             put("lineOrientation", "horizontal")
             put("linePosition", 0.55)
             put("lineDirection", "top_to_bottom")
-            put("updatedAt", Instant.now().toString())
+            put("updatedAt", DateTimeCompat.nowIsoUtc())
         }
         configs.put(created)
         writeRoot(root)
@@ -184,17 +201,18 @@ class LocalStoreEngine(context: Context) {
             put("name", cleanName)
             put("role", role)
             put("passwordHash", hashPassword(password))
-            put("createdAt", Instant.now().toString())
+            put("createdAt", DateTimeCompat.nowIsoUtc())
         }
         users.put(userObj)
         getOrCreateCameraConfigObj(root, userId)
+        pruneExpiredSessions(root)
 
         val rawToken = randomHex(32)
         val sessions = root.optJSONArray("sessions") ?: JSONArray().also { root.put("sessions", it) }
         sessions.put(JSONObject().apply {
             put("tokenHash", sha256Hex(rawToken))
             put("userId", userId)
-            put("expiresAt", Instant.now().plusSeconds(30L * 86400L).toString())
+            put("expiresAt", DateTimeCompat.plusSecondsIsoUtc(30L * 86400L))
         })
         writeRoot(root)
         rawToken to UserProfile(userId, cleanEmail, cleanName, role)
@@ -217,12 +235,13 @@ class LocalStoreEngine(context: Context) {
         }
         val userId = found.getInt("id")
         getOrCreateCameraConfigObj(root, userId)
+        pruneExpiredSessions(root)
         val rawToken = randomHex(32)
         val sessions = root.optJSONArray("sessions") ?: JSONArray().also { root.put("sessions", it) }
         sessions.put(JSONObject().apply {
             put("tokenHash", sha256Hex(rawToken))
             put("userId", userId)
-            put("expiresAt", Instant.now().plusSeconds(30L * 86400L).toString())
+            put("expiresAt", DateTimeCompat.plusSecondsIsoUtc(30L * 86400L))
         })
         writeRoot(root)
         rawToken to UserProfile(userId, found.getString("email"), found.getString("name"), found.getString("role"))
@@ -264,7 +283,7 @@ class LocalStoreEngine(context: Context) {
         cfg.put("lineDirection", dir.wireValue)
         cfg.put("lineOrientation", orient.wireValue)
         cfg.put("linePosition", min(0.9, max(0.1, updated.linePosition)))
-        cfg.put("updatedAt", Instant.now().toString())
+        cfg.put("updatedAt", DateTimeCompat.nowIsoUtc())
         writeRoot(root)
         parseCameraConfig(cfg)
     }
@@ -296,7 +315,7 @@ class LocalStoreEngine(context: Context) {
         val userId = u.getInt("id")
         val batches = root.optJSONArray("batches") ?: JSONArray().also { root.put("batches", it) }
 
-        val nowIso = Instant.now().toString()
+        val nowIso = DateTimeCompat.nowIsoUtc()
         if (activate) {
             for (i in 0 until batches.length()) {
                 val b = batches.optJSONObject(i) ?: continue
@@ -307,7 +326,7 @@ class LocalStoreEngine(context: Context) {
             }
         }
 
-        val todayCompact = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+        val todayCompact = DateTimeCompat.todayCompactDate()
         val suffix = (100 + random.nextInt(900)).toString()
         val cleanCode = batchCode.trim().take(64).ifEmpty { "SESI-$todayCompact-$suffix" }
         val cleanSource = hatcherySource.trim().take(80).ifEmpty { "Prosotan Jalur 1" }
@@ -347,10 +366,20 @@ class LocalStoreEngine(context: Context) {
             }
         }
         val target = found ?: throw IllegalArgumentException("Sesi tidak ditemukan")
-        target.put("status", status.wireValue)
-        if (status == BatchStatus.COMPLETED && target.isNull("completedAt")) {
-            target.put("completedAt", Instant.now().toString())
+        val nowIso = DateTimeCompat.nowIsoUtc()
+        if (status == BatchStatus.ACTIVE) {
+            for (i in 0 until batches.length()) {
+                val b = batches.optJSONObject(i) ?: continue
+                if (b.optInt("userId") == userId && b.optInt("id") != batchId && b.optString("status") == "active") {
+                    b.put("status", "completed")
+                    b.put("completedAt", nowIso)
+                }
+            }
+            target.put("completedAt", JSONObject.NULL)
+        } else if (status == BatchStatus.COMPLETED && target.isNull("completedAt")) {
+            target.put("completedAt", nowIso)
         }
+        target.put("status", status.wireValue)
         writeRoot(root)
         parseDocBatch(target)
     }
@@ -432,11 +461,12 @@ class LocalStoreEngine(context: Context) {
             put("fps", fps)
             put("source", if (source == "manual_snapshot") "manual_snapshot" else "recamera_ws")
             put("boxes", boxesArr)
-            put("recordedAt", Instant.now().toString())
+            put("recordedAt", DateTimeCompat.nowIsoUtc())
         }
 
         val snaps = root.optJSONArray("detectionSnapshots") ?: JSONArray().also { root.put("detectionSnapshots", it) }
         snaps.put(snapObj)
+        trimJsonArrayTail(root, "detectionSnapshots", maxItems = 500)
 
         if (activeBatchObj != null) {
             if (cleanDelta > 0) {
@@ -457,7 +487,7 @@ class LocalStoreEngine(context: Context) {
                 put("title", "Target Sesi DOC Terlampaui")
                 put("message", "Total hitungan mencapai $effectiveTotal ekor DOC (target $targetCap ekor).")
                 put("isRead", false)
-                put("createdAt", Instant.now().toString())
+                put("createdAt", DateTimeCompat.nowIsoUtc())
             })
         } else if (boxes.size >= 10) {
             alerts.put(JSONObject().apply {
@@ -467,12 +497,24 @@ class LocalStoreEngine(context: Context) {
                 put("title", "Kepadatan Tinggi di Prosotan")
                 put("message", "Terdeteksi ${boxes.size} ekor sekaligus di jalur prosotan. Periksa kelancaran luncuran DOC.")
                 put("isRead", false)
-                put("createdAt", Instant.now().toString())
+                put("createdAt", DateTimeCompat.nowIsoUtc())
             })
         }
+        trimJsonArrayTail(root, "alerts", maxItems = 100)
 
         writeRoot(root)
         parseSnapshot(snapObj)
+    }
+
+    private fun trimJsonArrayTail(root: JSONObject, key: String, maxItems: Int) {
+        val arr = root.optJSONArray(key) ?: return
+        if (arr.length() <= maxItems) return
+        val start = arr.length() - maxItems
+        val trimmed = JSONArray()
+        for (i in start until arr.length()) {
+            trimmed.put(arr.opt(i))
+        }
+        root.put(key, trimmed)
     }
 
     fun getDashboard(token: String?): DashboardPayload = synchronized(lock) {
@@ -508,21 +550,18 @@ class LocalStoreEngine(context: Context) {
         userAlerts.sortByDescending { it.createdAt }
         val limitedAlerts = userAlerts.take(20)
 
-        val zone = ZoneId.systemDefault()
-        val today = LocalDate.now(zone)
+        val todayKey = DateTimeCompat.todayLocalDateKey()
         val todayTotalCounted = userBatches.filter {
-            parseInstantDate(it.startedAt, zone) == today
+            DateTimeCompat.localDateKeyFromIso(it.startedAt) == todayKey
         }.sumOf { it.countedTotal }
 
-        val idLocale = Locale("id", "ID")
-        val labelFormatter = DateTimeFormatter.ofPattern("dd MMM", idLocale)
-        val dayKeys = (6 downTo 0).map { offset -> today.minusDays(offset.toLong()) }
-        val dayBuckets = dayKeys.associate { date ->
-            date.toString() to Pair(date.format(labelFormatter), intArrayOf(0, 0, 0))
+        val bucketDefs = DateTimeCompat.last7DaysBuckets()
+        val dayBuckets = bucketDefs.associate { (dateKey, label) ->
+            dateKey to Pair(label, intArrayOf(0, 0, 0))
         }
 
         for (b in userBatches) {
-            val d = parseInstantDate(b.startedAt, zone)?.toString() ?: continue
+            val d = DateTimeCompat.localDateKeyFromIso(b.startedAt) ?: continue
             val bucket = dayBuckets[d] ?: continue
             bucket.second[0] += b.countedTotal
             bucket.second[1] += 1
@@ -530,19 +569,18 @@ class LocalStoreEngine(context: Context) {
         }
         if (userBatches.isEmpty() && limitedSnaps.isNotEmpty()) {
             for (s in limitedSnaps) {
-                val d = parseInstantDate(s.recordedAt, zone)?.toString() ?: continue
+                val d = DateTimeCompat.localDateKeyFromIso(s.recordedAt) ?: continue
                 val bucket = dayBuckets[d] ?: continue
                 bucket.second[0] = max(bucket.second[0], s.totalCount)
                 bucket.second[2] += 1
             }
         }
 
-        val dailyTrend = dayKeys.map { date ->
-            val key = date.toString()
+        val dailyTrend = bucketDefs.map { (key, label) ->
             val entry = dayBuckets[key]!!
             DailyTrendItem(
                 date = key,
-                label = entry.first,
+                label = label,
                 total = entry.second[0],
                 batches = entry.second[1],
                 samples = entry.second[2],
@@ -583,16 +621,6 @@ class LocalStoreEngine(context: Context) {
         header + lines
     }
 
-    private fun parseInstantDate(iso: String, zone: ZoneId): LocalDate? = try {
-        Instant.parse(iso).atZone(zone).toLocalDate()
-    } catch (_: Exception) {
-        try {
-            LocalDate.parse(iso.take(10))
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     companion object {
         fun parseCameraConfig(obj: JSONObject): CameraConfig {
             val orient = LineOrientation.fromWire(obj.optString("lineOrientation"))
@@ -626,7 +654,7 @@ class LocalStoreEngine(context: Context) {
             status = BatchStatus.fromWire(obj.optString("status")),
             notes = obj.optString("notes", ""),
             startedAt = obj.optString("startedAt", ""),
-            completedAt = if (obj.isNull("completedAt")) null else obj.optString("completedAt", null),
+            completedAt = if (obj.isNull("completedAt")) null else obj.optString("completedAt", "").takeIf { it.isNotEmpty() },
         )
 
         fun parseSnapshot(obj: JSONObject): DetectionSnapshot {
@@ -642,7 +670,7 @@ class LocalStoreEngine(context: Context) {
                         h = b.optDouble("h", 0.0),
                         conf = b.optDouble("conf", 0.0),
                         label = b.optString("label", "DOC"),
-                        trackId = if (b.isNull("trackId")) null else b.optString("trackId", null),
+                        trackId = if (b.isNull("trackId")) null else b.optString("trackId", "").takeIf { it.isNotEmpty() },
                         pastLine = b.optBoolean("pastLine", false),
                     )
                 )

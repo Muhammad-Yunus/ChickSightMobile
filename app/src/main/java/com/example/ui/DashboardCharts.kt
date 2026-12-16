@@ -19,11 +19,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.ArrowOutward
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,9 +53,8 @@ import com.example.ui.theme.CanaryAmber
 import com.example.ui.theme.CanaryGoldDark
 import com.example.ui.theme.CanaryYellow
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import com.example.util.DateTimeCompat
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -380,8 +379,7 @@ fun InferencePerformanceCard(
 ) {
     val slots = 7
     val recent = recentSnapshots.takeLast(slots)
-    val maxMs = max(50.0, recent.maxOfOrNull { it.inferenceMs } ?: 50.0)
-    val timeFmt = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
+    val maxMs = max(50.0, recent.filter { it.inferenceMs.isFinite() }.maxOfOrNull { it.inferenceMs } ?: 50.0)
 
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -425,7 +423,7 @@ fun InferencePerformanceCard(
             ) {
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = if (latestMs > 0) String.format("%.1f", latestMs) else "0",
+                        text = if (latestMs.isFinite() && latestMs > 0.0) String.format(Locale.US, "%.1f", latestMs) else "0",
                         style = MaterialTheme.typography.headlineMedium.copy(fontFamily = JetBrainsMonoFontFamily),
                     )
                     Text(
@@ -437,12 +435,12 @@ fun InferencePerformanceCard(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "FPS: ${if (latestFps > 0) String.format("%.1f", latestFps) else "0"}",
+                        text = "FPS: ${if (latestFps.isFinite() && latestFps > 0.0) String.format(Locale.US, "%.1f", latestFps) else "0"}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "Akurasi: ${if (latestConf > 0) "${latestConf.roundToInt()}%" else "—"}",
+                        text = "Akurasi: ${if (latestConf.isFinite() && latestConf > 0.0) "${latestConf.roundToInt()}%" else "—"}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -459,18 +457,16 @@ fun InferencePerformanceCard(
                 val offset = slots - recent.size
                 for (idx in 0 until slots) {
                     val snap = if (idx >= offset) recent[idx - offset] else null
-                    val label = snap?.let {
-                        try {
-                            timeFmt.format(Instant.parse(it.recordedAt))
-                        } catch (_: Exception) {
-                            "--:--"
-                        }
-                    } ?: "--:--"
+                    val label = snap?.let { DateTimeCompat.formatLocalTimeHHmm(it.recordedAt) } ?: "--:--"
 
-                    val h1 = if (snap != null) max(20, ((snap.inferenceMs / maxMs) * 100.0).roundToInt()) else 28
-                    val h2 = if (snap != null) max(20, snap.avgConfidence.roundToInt()) else 45
-                    val h3 = if (snap != null) max(18, min(100, (snap.fps * 3.0).roundToInt())) else 32
-                    val highLat = snap != null && snap.inferenceMs > 120.0
+                    val safeMs = snap?.inferenceMs?.takeIf { it.isFinite() } ?: 0.0
+                    val safeConf = snap?.avgConfidence?.takeIf { it.isFinite() } ?: 0.0
+                    val safeFps = snap?.fps?.takeIf { it.isFinite() } ?: 0.0
+
+                    val h1 = if (snap != null) min(100, max(20, ((safeMs / maxMs) * 100.0).roundToInt())) else 28
+                    val h2 = if (snap != null) min(100, max(20, safeConf.roundToInt())) else 45
+                    val h3 = if (snap != null) max(18, min(100, (safeFps * 3.0).roundToInt())) else 32
+                    val highLat = snap != null && safeMs > 120.0
 
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -532,13 +528,8 @@ fun ConfidenceTimelineCard(
     onOpenLogs: () -> Unit,
 ) {
     val points = recentSnapshots.takeLast(16)
-    val timeFmt = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
     val latestTime = points.lastOrNull()?.let {
-        try {
-            timeFmt.format(Instant.parse(it.recordedAt))
-        } catch (_: Exception) {
-            null
-        }
+        DateTimeCompat.formatLocalTimeHHmm(it.recordedAt).takeIf { label -> label != "--:--" }
     }
     val emptyStroke = MaterialTheme.colorScheme.outline
 
@@ -562,7 +553,7 @@ fun ConfidenceTimelineCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.ShowChart,
+                        imageVector = Icons.AutoMirrored.Filled.ShowChart,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
@@ -579,7 +570,7 @@ fun ConfidenceTimelineCard(
 
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = if (latestConf > 0) String.format("%.1f", latestConf) else "0.0",
+                    text = if (latestConf.isFinite() && latestConf > 0.0) String.format(Locale.US, "%.1f", latestConf) else "0.0",
                     style = MaterialTheme.typography.headlineMedium.copy(fontFamily = JetBrainsMonoFontFamily),
                 )
                 Text(
