@@ -107,6 +107,7 @@ import com.example.ui.theme.CanaryGoldDark
 import com.example.ui.theme.CanaryYellow
 import com.example.ui.theme.ChuteLime
 import com.example.ui.theme.ChuteLimeStroke
+import com.example.ui.theme.ControlCornerShape
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.util.DateTimeCompat
 import java.util.Locale
@@ -215,9 +216,9 @@ fun CameraCalibrationView(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Hubungkan Kamera Prosotan", style = MaterialTheme.typography.titleLarge)
+                        Text("Kamera Prosotan", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "Pindai kamera otomatis di jaringan Wi-Fi atau hotspot bawaan kamera.",
+                            "Pindai di Wi-Fi atau Hotspot.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -226,7 +227,7 @@ fun CameraCalibrationView(
                     Button(
                         onClick = onScanCameras,
                         enabled = !scanningCameras,
-                        shape = CircleShape,
+                        shape = ControlCornerShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = CanaryYellow,
                             contentColor = Color(0xFF0A0A0A),
@@ -237,7 +238,7 @@ fun CameraCalibrationView(
                     ) {
                         Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (scanningCameras) "Memindai..." else "Pindai Ulang", style = MaterialTheme.typography.labelMedium)
+                        Text(if (scanningCameras) "Memindai..." else "Pindai", style = MaterialTheme.typography.labelMedium)
                     }
                 }
 
@@ -273,73 +274,79 @@ fun CameraCalibrationView(
                     }
                 }
 
-                // Radar Visual
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp)),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                // Radar Visual (shown while scanning, when cameras are found, or when offline)
+                if (scanningCameras || discoveredCameras.isNotEmpty() || !directWsConnected) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp)),
                     ) {
-                        Box(
-                            modifier = Modifier.size(72.dp),
-                            contentAlignment = Alignment.Center,
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            if (scanningCameras) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(64.dp)
-                                        .scale(pulseScale)
-                                        .alpha(0.35f)
-                                        .clip(CircleShape)
-                                        .background(CanaryYellow)
-                                )
-                            }
                             Box(
-                                modifier = Modifier
-                                    .size(54.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        when {
-                                            scanningCameras -> CanaryYellow.copy(alpha = 0.2f)
-                                            discoveredCameras.isNotEmpty() -> CanaryYellow
-                                            else -> MaterialTheme.colorScheme.surface
-                                        }
-                                    )
-                                    .border(
-                                        2.dp,
-                                        if (scanningCameras || discoveredCameras.isNotEmpty()) CanaryYellow else MaterialTheme.colorScheme.outline,
-                                        CircleShape,
-                                    ),
+                                modifier = Modifier.size(60.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    imageVector = if (scanningCameras) Icons.Filled.Radar else Icons.Filled.CameraAlt,
-                                    contentDescription = null,
-                                    tint = if (discoveredCameras.isNotEmpty() && !scanningCameras) Color(0xFF0A0A0A) else CanaryGoldDark,
+                                if (scanningCameras) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .scale(pulseScale)
+                                            .alpha(0.35f)
+                                            .clip(CircleShape)
+                                            .background(CanaryYellow)
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                scanningCameras -> CanaryYellow.copy(alpha = 0.2f)
+                                                discoveredCameras.isNotEmpty() -> CanaryYellow
+                                                else -> MaterialTheme.colorScheme.surface
+                                            }
+                                        )
+                                        .border(
+                                            2.dp,
+                                            if (scanningCameras || discoveredCameras.isNotEmpty()) CanaryYellow else MaterialTheme.colorScheme.outline,
+                                            CircleShape,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = if (scanningCameras) Icons.Filled.Radar else Icons.Filled.CameraAlt,
+                                        contentDescription = null,
+                                        tint = if (discoveredCameras.isNotEmpty() && !scanningCameras) Color(0xFF0A0A0A) else CanaryGoldDark,
+                                    )
+                                }
+                            }
+
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = when {
+                                        scanningCameras -> "Memindai kamera..."
+                                        discoveredCameras.isNotEmpty() -> "${discoveredCameras.size} kamera ditemukan"
+                                        else -> "Kamera belum ditemukan"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    text = when {
+                                        scanningCameras -> "Mencari di Wi-Fi & Hotspot."
+                                        discoveredCameras.isNotEmpty() -> "Ketuk perangkat untuk hubungkan."
+                                        else -> "Samakan Wi-Fi / Hotspot, atau isi manual."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                        }
-
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = when {
-                                    scanningCameras -> "Memindai kamera di Wi-Fi & Hotspot..."
-                                    discoveredCameras.isNotEmpty() -> "Ditemukan ${discoveredCameras.size} kamera siap dihubungkan"
-                                    else -> "Belum ada kamera ditemukan di jaringan"
-                                },
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Text(
-                                text = "1. Arahkan kamera menghadap jalur prosotan DOC.\n2. Pastikan HP terhubung ke Wi-Fi yang sama atau Hotspot Kamera.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                     }
                 }
@@ -393,7 +400,7 @@ fun CameraCalibrationView(
                                     }
                                 }
                                 Surface(
-                                    shape = CircleShape,
+                                    shape = ControlCornerShape,
                                     color = if (isPaired) CanaryYellow else MaterialTheme.colorScheme.onSurface,
                                 ) {
                                     Row(
@@ -419,21 +426,6 @@ fun CameraCalibrationView(
                                 }
                             }
                         }
-                    }
-                } else if (hasScannedCameras && !scanningCameras) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp)),
-                    ) {
-                        Text(
-                            text = "Kamera belum terdeteksi secara otomatis. Pastikan terhubung ke Wi-Fi yang sama atau isi alamat kamera secara manual di bawah.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(14.dp),
-                        )
                     }
                 }
 
@@ -471,19 +463,21 @@ fun CameraCalibrationView(
                                 Text(config.name, style = MaterialTheme.typography.titleSmall)
                                 Text(
                                     text = when {
-                                        directWsConnected -> "Kamera aktif & mengirim gambar langsung"
-                                        config.wsUrl.isNotBlank() || config.mjpegUrl.isNotBlank() -> directWsError ?: "Kamera tersimpan, menunggu sinyal aktif"
-                                        else -> "Belum ada kamera terpasang"
+                                        directWsConnected -> "Aktif · Terhubung"
+                                        config.wsUrl.isNotBlank() || config.mjpegUrl.isNotBlank() -> directWsError ?: "Menunggu sinyal kamera"
+                                        else -> "Belum terpasang"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
                         if (config.wsUrl.isNotBlank() || config.mjpegUrl.isNotBlank()) {
                             OutlinedButton(
                                 onClick = onReconnectDirectWs,
-                                shape = CircleShape,
+                                shape = ControlCornerShape,
                                 modifier = Modifier
                                     .height(48.dp)
                                     .testTag("camera_refresh_ws_button"),
@@ -507,7 +501,7 @@ fun CameraCalibrationView(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        "Pengaturan Alamat Manual (Opsional)",
+                        "Alamat Manual (Opsional)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -525,7 +519,7 @@ fun CameraCalibrationView(
                             onValueChange = { camName = it; manualDirty = true },
                             label = { Text("Nama Kamera") },
                             singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = ControlCornerShape,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("camera_manual_name_input"),
@@ -537,7 +531,7 @@ fun CameraCalibrationView(
                             placeholder = { Text("ws://192.168.42.1:8090") },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = ControlCornerShape,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("camera_manual_ws_input"),
@@ -549,7 +543,7 @@ fun CameraCalibrationView(
                             placeholder = { Text("http://192.168.42.1:8080/?action=stream") },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = ControlCornerShape,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("camera_manual_mjpeg_input"),
@@ -559,7 +553,7 @@ fun CameraCalibrationView(
                                 manualDirty = false
                                 onSaveManualCamera(camName, wsUrl, mjpegUrl)
                             },
-                            shape = CircleShape,
+                            shape = ControlCornerShape,
                             colors = ButtonDefaults.buttonColors(containerColor = CanaryYellow, contentColor = Color(0xFF0A0A0A)),
                             modifier = Modifier
                                 .align(Alignment.End)
@@ -590,9 +584,9 @@ fun CameraCalibrationView(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Garis Hitung & Arah Prosotan", style = MaterialTheme.typography.titleLarge)
+                        Text("Garis Hitung", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "Geser garis langsung di pratinjau atau atur posisi & arah luncur DOC.",
+                            "Geser garis pada pratinjau.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -749,13 +743,13 @@ fun CameraCalibrationView(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val horizSelected = lineOrientation == LineOrientation.HORIZONTAL
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = ControlCornerShape,
                             color = if (horizSelected) CanaryYellow else MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(1.dp, if (horizSelected) CanaryYellow else MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                                .clip(ControlCornerShape)
+                                .border(1.dp, if (horizSelected) CanaryYellow else MaterialTheme.colorScheme.outline, ControlCornerShape)
                                 .clickable {
                                     lineOrientation = LineOrientation.HORIZONTAL
                                     lineDirection = LineDirection.TOP_TO_BOTTOM
@@ -774,13 +768,13 @@ fun CameraCalibrationView(
                             }
                         }
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = ControlCornerShape,
                             color = if (!horizSelected) CanaryYellow else MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(1.dp, if (!horizSelected) CanaryYellow else MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                                .clip(ControlCornerShape)
+                                .border(1.dp, if (!horizSelected) CanaryYellow else MaterialTheme.colorScheme.outline, ControlCornerShape)
                                 .clickable {
                                     lineOrientation = LineOrientation.VERTICAL
                                     lineDirection = LineDirection.LEFT_TO_RIGHT
@@ -823,13 +817,13 @@ fun CameraCalibrationView(
                                 LineDirection.RIGHT_TO_LEFT -> Icons.AutoMirrored.Filled.ArrowBack
                             }
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = ControlCornerShape,
                                 color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                                    .clip(ControlCornerShape)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, ControlCornerShape)
                                     .clickable {
                                         lineDirection = dir
                                         lineDirty = true
@@ -916,7 +910,7 @@ fun CameraCalibrationView(
                                 lineSavedMsg = msg
                             }
                         },
-                        shape = CircleShape,
+                        shape = ControlCornerShape,
                         colors = ButtonDefaults.buttonColors(containerColor = CanaryYellow, contentColor = Color(0xFF0A0A0A)),
                         modifier = Modifier
                             .weight(1f)
@@ -933,7 +927,7 @@ fun CameraCalibrationView(
                             lineDirty = true
                             lineSavedMsg = null
                         },
-                        shape = CircleShape,
+                        shape = ControlCornerShape,
                         modifier = Modifier
                             .height(48.dp)
                             .testTag("reset_line_config_button"),
@@ -982,11 +976,11 @@ fun CameraCalibrationView(
                         }
                         Column {
                             Text(
-                                text = if (backendMode == BackendMode.NODERED) "Backend Node-RED Terhubung" else "Mode Penyimpanan Lokal",
+                                text = if (backendMode == BackendMode.NODERED) "Node-RED Terhubung" else "Mode Lokal",
                                 style = MaterialTheme.typography.titleSmall,
                             )
                             Text(
-                                text = if (backendMode == BackendMode.NODERED) nodeRedUrl else "Hubungkan ke Node-RED (:1880) untuk sinkronisasi terpusat.",
+                                text = if (backendMode == BackendMode.NODERED) nodeRedUrl else "Opsional · Server :1880",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -998,7 +992,7 @@ fun CameraCalibrationView(
                     OutlinedButton(
                         onClick = onScanNodeRed,
                         enabled = !scanningServers,
-                        shape = CircleShape,
+                        shape = ControlCornerShape,
                         modifier = Modifier
                             .height(48.dp)
                             .testTag("camera_scan_nodered_button"),
@@ -1039,7 +1033,7 @@ fun CameraCalibrationView(
                     placeholder = { Text("http://192.168.1.50:1880") },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = ControlCornerShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("camera_nodered_url_input"),
@@ -1060,6 +1054,7 @@ fun CameraCalibrationView(
                                 serverInputDirty = false
                                 onDisconnectNodeRed()
                             },
+                            shape = ControlCornerShape,
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("camera_nodered_disconnect_button"),
@@ -1074,7 +1069,7 @@ fun CameraCalibrationView(
                             onConnectNodeRed(serverInput) {}
                         },
                         enabled = !connectingServer && serverInput.isNotBlank(),
-                        shape = CircleShape,
+                        shape = ControlCornerShape,
                         colors = ButtonDefaults.buttonColors(containerColor = CanaryYellow, contentColor = Color(0xFF0A0A0A)),
                         modifier = Modifier
                             .height(48.dp)
@@ -1131,7 +1126,7 @@ fun BatchesView(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("Mulai Sesi Penghitungan DOC Baru", style = MaterialTheme.typography.titleMedium)
+                Text("Sesi DOC Baru", style = MaterialTheme.typography.titleMedium)
 
                 OutlinedTextField(
                     value = batchCode,
@@ -1139,7 +1134,7 @@ fun BatchesView(
                     label = { Text("Kode Sesi") },
                     placeholder = { Text("Otomatis jika kosong") },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = ControlCornerShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("batch_code_input"),
@@ -1151,7 +1146,7 @@ fun BatchesView(
                         onValueChange = { hatcherySource = it },
                         label = { Text("Jalur Prosotan") },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = ControlCornerShape,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("batch_source_input"),
@@ -1161,7 +1156,7 @@ fun BatchesView(
                         onValueChange = { strain = it },
                         label = { Text("Jenis Ayam") },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = ControlCornerShape,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("batch_strain_input"),
@@ -1181,7 +1176,7 @@ fun BatchesView(
                         label = { Text("Target Ekor") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = ControlCornerShape,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("batch_target_input"),
@@ -1193,10 +1188,11 @@ fun BatchesView(
                             onCreateBatch(batchCode, hatcherySource, strain, target)
                             batchCode = ""
                         },
-                        shape = CircleShape,
+                        shape = ControlCornerShape,
                         colors = ButtonDefaults.buttonColors(containerColor = CanaryYellow, contentColor = Color(0xFF0A0A0A)),
                         modifier = Modifier
-                            .height(50.dp)
+                            .padding(top = 6.dp)
+                            .height(54.dp)
                             .testTag("batch_create_button"),
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1218,14 +1214,14 @@ fun BatchesView(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("Riwayat Sesi Penghitungan DOC", style = MaterialTheme.typography.titleMedium)
+                Text("Riwayat Sesi", style = MaterialTheme.typography.titleMedium)
 
                 if (filtered.isEmpty()) {
                     Text(
-                        text = "Belum ada sesi penghitungan tercatat. Mulai sesi baru di atas untuk mencatat hasil hitungan prosotan.",
+                        text = "Belum ada sesi tercatat.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 20.dp),
+                        modifier = Modifier.padding(vertical = 12.dp),
                     )
                 } else {
                     filtered.forEach { batch ->
@@ -1352,9 +1348,9 @@ fun ThresholdsView(
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Pengaturan Hitungan & Target Prosotan DOC", style = MaterialTheme.typography.titleLarge)
+                Text("Target & Sensitivitas", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Atur kepekaan kamera saat mengenali anak ayam yang meluncur serta target hitungan per sesi atau wadah penampung.",
+                    "Atur sensitivitas deteksi & target ekor per sesi.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1403,17 +1399,17 @@ fun ThresholdsView(
                 OutlinedTextField(
                     value = capacityText,
                     onValueChange = { capacityText = it.filter { ch -> ch.isDigit() }; dirty = true; savedMsg = null },
-                    label = { Text("Target Ekor per Sesi / Wadah Penampung") },
+                    label = { Text("Target Ekor per Sesi") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = ControlCornerShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("thresholds_capacity_input"),
                 )
                 Text(
-                    "Peringatan otomatis muncul ketika jumlah DOC melewati target sesi ini.",
+                    "Notifikasi aktif saat hitungan melewati target.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1427,7 +1423,7 @@ fun ThresholdsView(
                         savedMsg = msg
                     }
                 },
-                shape = CircleShape,
+                shape = ControlCornerShape,
                 colors = ButtonDefaults.buttonColors(containerColor = CanaryYellow, contentColor = Color(0xFF0A0A0A)),
                 modifier = Modifier
                     .height(48.dp)
@@ -1472,9 +1468,9 @@ fun DetectionLogsView(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Riwayat Hitungan Kamera", style = MaterialTheme.typography.titleLarge)
+                    Text("Riwayat Hitungan", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "Rekaman otomatis dari kamera prosotan maupun hasil simpan operator.",
+                        "Rekaman otomatis & snapshot.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1482,7 +1478,7 @@ fun DetectionLogsView(
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(
                     onClick = onExportCsv,
-                    shape = CircleShape,
+                    shape = ControlCornerShape,
                     colors = ButtonDefaults.buttonColors(containerColor = CanaryYellow, contentColor = Color(0xFF0A0A0A)),
                     modifier = Modifier
                         .height(48.dp)
@@ -1490,16 +1486,16 @@ fun DetectionLogsView(
                 ) {
                     Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Unduh CSV", style = MaterialTheme.typography.labelMedium)
+                    Text("CSV", style = MaterialTheme.typography.labelMedium)
                 }
             }
 
             if (filtered.isEmpty()) {
                 Text(
-                    text = "Belum ada riwayat hitungan kamera tersimpan.",
+                    text = "Belum ada riwayat hitungan.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 24.dp),
+                    modifier = Modifier.padding(vertical = 12.dp),
                 )
             } else {
                 filtered.forEach { snap ->

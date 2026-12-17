@@ -66,6 +66,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -95,6 +96,7 @@ import com.example.model.AlertSeverity
 import com.example.model.NavSection
 import com.example.ui.theme.CanaryGoldDark
 import com.example.ui.theme.CanaryYellow
+import com.example.ui.theme.ControlCornerShape
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.viewmodel.ChickSightUiState
 import com.example.viewmodel.ChickSightViewModel
@@ -237,6 +239,11 @@ private fun ChickSightMainShell(
                                 onValueChange = viewModel::setSearchQuery,
                                 placeholder = { Text("Cari sesi, jalur prosotan...") },
                                 singleLine = true,
+                                shape = ControlCornerShape,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = CanaryYellow,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                                ),
                                 trailingIcon = {
                                     IconButton(onClick = {
                                         viewModel.setSearchQuery("")
@@ -299,15 +306,15 @@ private fun ChickSightMainShell(
                             }
                         }
 
-                        // AI Inspector pill button
+                        // AI Inspector button
                         Surface(
-                            shape = CircleShape,
+                            shape = ControlCornerShape,
                             color = CanaryYellow,
                             shadowElevation = 2.dp,
                             modifier = Modifier
                                 .height(48.dp)
                                 .padding(vertical = 4.dp)
-                                .clip(CircleShape)
+                                .clip(ControlCornerShape)
                                 .clickable { viewModel.setAiChatOpen(true) }
                                 .testTag("topbar_ai_button"),
                         ) {
@@ -539,7 +546,9 @@ private fun ChickSightMainShell(
                             Spacer(modifier = Modifier.height(12.dp))
                             Button(
                                 onClick = viewModel::refreshAllData,
+                                shape = ControlCornerShape,
                                 colors = ButtonDefaults.buttonColors(containerColor = CanaryYellow, contentColor = Color(0xFF0A0A0A)),
+                                modifier = Modifier.height(48.dp),
                             ) {
                                 Text("Coba Lagi")
                             }
@@ -713,13 +722,19 @@ private fun ChickSightMainShell(
             },
             confirmButton = {
                 if ((uiState.dashboard?.unreadAlertsCount ?: 0) > 0) {
-                    TextButton(onClick = viewModel::markAllAlertsRead) {
+                    TextButton(
+                        onClick = viewModel::markAllAlertsRead,
+                        shape = ControlCornerShape,
+                    ) {
                         Text("Tandai dibaca", color = CanaryGoldDark)
                     }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { alertsOpen = false }) {
+                TextButton(
+                    onClick = { alertsOpen = false },
+                    shape = ControlCornerShape,
+                ) {
                     Text("Tutup")
                 }
             },

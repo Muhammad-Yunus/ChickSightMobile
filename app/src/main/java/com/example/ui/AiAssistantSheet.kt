@@ -69,6 +69,7 @@ import com.example.model.LiveDetectionState
 import com.example.ui.theme.CanaryAmber
 import com.example.ui.theme.CanaryGoldDark
 import com.example.ui.theme.CanaryYellow
+import com.example.ui.theme.ControlCornerShape
 
 private val QUICK_PROMPTS = listOf(
     "Analisis kelancaran aliran DOC di prosotan saat ini",
@@ -196,7 +197,7 @@ fun AiAssistantSheet(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "Mode lokal menampilkan contoh respons telemetri karena Firebase AI Logic belum diaktifkan. Hubungkan server Node-RED dengan GEMINI_API_KEY untuk analisis Gemini langsung.",
+                            text = "Mode lokal memakai contoh telemetri. Hubungkan Node-RED untuk Gemini langsung.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
@@ -221,7 +222,7 @@ fun AiAssistantSheet(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = "Tanyakan kondisi jalur prosotan, kecepatan hitungan DOC, atau evaluasi target sesi saat ini:",
+                            text = "Pilih atau ketik pertanyaan:",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -386,7 +387,7 @@ fun AiAssistantSheet(
                         onValueChange = { input = it },
                         placeholder = { Text("Tanya kondisi prosotan DOC...") },
                         singleLine = true,
-                        shape = RoundedCornerShape(24.dp),
+                        shape = ControlCornerShape,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = CanaryYellow,
                             unfocusedBorderColor = MaterialTheme.colorScheme.outline,
@@ -407,8 +408,8 @@ fun AiAssistantSheet(
 
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
+                            .size(52.dp)
+                            .clip(ControlCornerShape)
                             .background(if (input.isNotBlank() && !loading) CanaryYellow else MaterialTheme.colorScheme.surfaceVariant)
                             .clickable(enabled = input.isNotBlank() && !loading) {
                                 onSendQuestion(input)

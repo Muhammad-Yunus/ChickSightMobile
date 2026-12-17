@@ -71,6 +71,7 @@ import com.example.ui.theme.CanaryGoldDark
 import com.example.ui.theme.CanaryYellow
 import com.example.ui.theme.ChuteLime
 import com.example.ui.theme.ChuteLimeStroke
+import com.example.ui.theme.ControlCornerShape
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -379,11 +380,11 @@ fun LiveCameraHero(
                     ) {
                         if (liveFrame != null) {
                             Surface(
-                                shape = CircleShape,
+                                shape = ControlCornerShape,
                                 color = CanaryYellow,
                                 modifier = Modifier
                                     .height(48.dp)
-                                    .clip(CircleShape)
+                                    .clip(ControlCornerShape)
                                     .clickable(enabled = !savingSnapshot) { onSaveSnapshot() }
                                     .testTag("hero_save_snapshot_button"),
                             ) {
@@ -405,12 +406,12 @@ fun LiveCameraHero(
                         }
 
                         Surface(
-                            shape = CircleShape,
+                            shape = ControlCornerShape,
                             color = Color.Black.copy(alpha = 0.60f),
                             modifier = Modifier
                                 .height(48.dp)
-                                .clip(CircleShape)
-                                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                .clip(ControlCornerShape)
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), ControlCornerShape)
                                 .clickable { onOpenCameraSetup() }
                                 .testTag("hero_open_camera_button"),
                         ) {
@@ -550,12 +551,12 @@ fun LiveCameraHero(
                         contentAlignment = Alignment.CenterEnd,
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = ControlCornerShape,
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                             shadowElevation = 6.dp,
                             modifier = Modifier
                                 .height(48.dp)
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(ControlCornerShape)
                                 .clickable { gaugeCollapsed = false }
                                 .testTag("hero_expand_gauge_button"),
                         ) {
@@ -584,10 +585,10 @@ fun LiveCameraHero(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "Mode deteksi cepat aktif (aktifkan Base64/MJPEG untuk video).",
+                                text = "Mode cepat aktif (video mati).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = CanaryYellow.copy(alpha = 0.90f),
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .weight(1f)
@@ -611,7 +612,7 @@ fun LiveCameraHero(
                     }
                     !hasAnyVideo && liveFrame == null -> {
                         Text(
-                            text = "Belum ada kamera terhubung. Ketuk 'Kamera' untuk memindai kamera prosotan di Wi-Fi atau Mode AP.",
+                            text = "Kamera offline · Ketuk 'Kamera' untuk hubungkan.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFFD4D4D8),
                         )

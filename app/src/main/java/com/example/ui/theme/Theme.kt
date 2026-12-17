@@ -60,9 +60,11 @@ private val ChickSightLightColorScheme = lightColorScheme(
     onErrorContainer = Color(0xFFB91C1C),
 )
 
+val ControlCornerShape = RoundedCornerShape(14.dp)
+
 val ChickSightShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
+    extraSmall = ControlCornerShape,
+    small = ControlCornerShape,
     medium = RoundedCornerShape(20.dp),
     large = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(28.dp),

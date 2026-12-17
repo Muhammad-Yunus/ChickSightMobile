@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.BackendMode
 import com.example.ui.theme.CanaryGoldDark
 import com.example.ui.theme.CanaryYellow
+import com.example.ui.theme.ControlCornerShape
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
 @Composable
@@ -230,9 +231,9 @@ fun AuthScreen(
                         )
                         Text(
                             text = if (hasUsers == false) {
-                                "Pengguna pertama otomatis menjadi pengelola utama sistem penghitung anak ayam DOC."
+                                "Buat akun admin pengelola sistem DOC."
                             } else {
-                                "Pantau hitungan anak ayam DOC di jalur prosotan langsung dari kamera."
+                                "Masuk untuk memantau hitungan DOC."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -319,7 +320,7 @@ fun AuthScreen(
                             placeholder = { Text("Budi Santoso") },
                             leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = ControlCornerShape,
                             colors = fieldColors,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                             modifier = Modifier
@@ -335,7 +336,7 @@ fun AuthScreen(
                         placeholder = { Text("operator@hatchery.id") },
                         leadingIcon = { Icon(Icons.Filled.Mail, contentDescription = null) },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = ControlCornerShape,
                         colors = fieldColors,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Email,
@@ -354,7 +355,7 @@ fun AuthScreen(
                         leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = ControlCornerShape,
                         colors = fieldColors,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Password,
@@ -379,14 +380,14 @@ fun AuthScreen(
                             else onLogin(email, password)
                         },
                         enabled = !submitting,
-                        shape = CircleShape,
+                        shape = ControlCornerShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = CanaryYellow,
                             contentColor = Color(0xFF0A0A0A),
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .height(52.dp)
                             .testTag("auth_submit_button"),
                     ) {
                         if (submitting) {
@@ -479,7 +480,7 @@ fun AuthScreen(
                                         textStyle = MaterialTheme.typography.bodySmall.copy(
                                             fontFamily = JetBrainsMonoFontFamily,
                                         ),
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = ControlCornerShape,
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("auth_nodered_url_input"),
@@ -487,9 +488,9 @@ fun AuthScreen(
                                     OutlinedButton(
                                         onClick = onScanServers,
                                         enabled = !scanningServers,
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = ControlCornerShape,
                                         modifier = Modifier
-                                            .height(52.dp)
+                                            .height(54.dp)
                                             .testTag("auth_nodered_scan_button"),
                                     ) {
                                         if (scanningServers) {
@@ -548,6 +549,7 @@ fun AuthScreen(
                                     if (backendMode == BackendMode.NODERED) {
                                         TextButton(
                                             onClick = onDisconnectServer,
+                                            shape = ControlCornerShape,
                                             modifier = Modifier.testTag("auth_nodered_disconnect_button"),
                                         ) {
                                             Text("Putuskan (Pakai Lokal)")
@@ -558,7 +560,7 @@ fun AuthScreen(
                                     Button(
                                         onClick = { onConnectServer(serverInput) { serverOpen = false } },
                                         enabled = !connectingServer && serverInput.isNotBlank(),
-                                        shape = CircleShape,
+                                        shape = ControlCornerShape,
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = CanaryYellow,
                                             contentColor = Color(0xFF0A0A0A),
@@ -582,7 +584,7 @@ fun AuthScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             Text(
-                text = "ChickSight Mobile · Penghitung Anak Ayam DOC Otomatis",
+                text = "ChickSight Mobile · Penghitung DOC",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
