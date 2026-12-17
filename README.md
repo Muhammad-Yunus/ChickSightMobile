@@ -25,9 +25,10 @@
 
 The app pairs directly with an edge AI camera facing the chute (over WebSocket port `8090` or MJPEG port `8080`), renders a configurable **counting line** (`horizontal` or `vertical`, `10%–90%`, 4 slide directions) directly over the live video viewport, runs an on-device **Multi-Object Tracker** (`ChuteObjectTracker`) to accumulate line-crossing `trackId` events per session without double-counting, triggers capacity/congestion alerts, exports detection logs as CSV via Android's share sheet, and provides an **AI Inspector DOC** chat bottom sheet.
 
-ChickSight Mobile runs in **dual backend mode**:
+ChickSight Mobile runs with **interchangeable backend options**:
 - **Local On-Device Mode** — Zero external server required; stores operator accounts (salted SHA-256), active sessions, camera calibration, 7-day trends, snapshots, and alerts directly in on-device storage (`LocalStoreEngine`).
 - **Node-RED Sync Mode (`:1880`)** — Auto-discovers or manually connects to a Node-RED backend (`flows.json`), syncing REST endpoints (`/api/...`), `/ws/live` broadcasts, and Gemini 2.5 Flash AI analysis (`/api/ai/analyze`).
+- **Pure-C SG2002 Backend (`backend-c/`, `:1880` & `:8090`)** — Drop-in C11 + POSIX pthreads replacement built for Sophgo SG2002 (e.g. Seeed reCamera) with decoupled VPSS capture, TPU `.cvimodel` inference via TDL SDK, and HTTP/WS API parity with Node-RED.
 
 ---
 
@@ -70,6 +71,7 @@ ChickSight Mobile/
 │               ├── font/                                  # Bundled Plus Jakarta Sans & JetBrains Mono (.ttf)
 │               ├── mipmap-*/                              # Custom adaptive & round launcher icons (mdpi–xxxhdpi)
 │               └── values/strings.xml                     # App display name ("ChickSight Mobile")
+├── backend-c/                                             # Optional Pure-C SG2002 TDL+VPSS drop-in backend (:1880 & :8090)
 ├── gradle/libs.versions.toml                              # Centralized AndroidX, Compose, OkHttp & Kotlin versions
 ├── metadata.json                                          # Platform identity metadata ("ChickSight Mobile")
 ├── README.md                                              # Project documentation
@@ -89,10 +91,10 @@ ChickSight Mobile/
                                                               |        ChickSight Mobile          |
                                                               |      (Kotlin + Jetpack Compose)   |
 +-----------------------------------+   HTTP/WS (:1880)       |                                   |
-|    Node-RED Backend (Optional)    | <---------------------> |  - CameraStreamManager + YoloParser|
+|  Node-RED OR Pure-C SG2002 Backend| <---------------------> |  - CameraStreamManager + YoloParser|
 |  - /api/auth/*, /api/dashboard    |                         |  - ChuteObjectTracker (IoU + Line)|
 |  - /api/batches, /api/snapshots   |                         |  - Bento Dashboard & Calibration  |
-|  - /api/ai/analyze (Gemini 2.5)   |                         |  - LocalStoreEngine (Offline DB)  |
+|  - /api/ai/analyze, TPU .cvimodel |                         |  - LocalStoreEngine (Offline DB)  |
 +-----------------------------------+                         +-----------------------------------+
 ```
 
@@ -133,10 +135,10 @@ ChickSight Mobile/
 
 ## Key Features
 
-- **Live Chute Hero & Circular Gauge**: Real-time camera feed (WebSocket Base64 or MJPEG fallback) with precision `ContentScale.Fit` counting line, directional arrow, bounding boxes, and collapsible circular target gauge.
+- **Live Chute Hero & Target Progress Gauge**: Real-time camera feed (WebSocket Base64 or MJPEG fallback) with precision `ContentScale.Fit` counting line, directional arrow, bounding boxes, top icon-only camera & session counter reset buttons, and a bottom-aligned collapsible target progress pill that stays clear of the on-screen counter badge.
 - **Interactive Camera Pairing & Line Calibration**: One-tap radar scan for `:8090` cameras on AP/LAN, manual WebSocket/MJPEG entry, plus touch-draggable horizontal/vertical counting line and 4-way flow direction controls.
 - **Bento Telemetry & Charts**: 2x2 quick metric cards (*Di Prosotan*, *Total Sesi*, *Total Hari Ini*, *Sisa Target*), 7-day trend bar chart, 14-slot detection volume chart, inference latency/FPS/accuracy grouped bars, and confidence timeline area chart.
-- **DOC Sessions (*Sesi DOC*) & Thresholds**: Create, complete, reactivate, and delete hatchery batches; tune YOLO confidence sensitivity (`15%–95%`) and target container capacity (`1–2000` chicks).
+- **DOC Sessions (*Sesi DOC*) & Thresholds**: Consistent rounded Bento buttons and inputs to create, complete, reactivate, and delete hatchery batches; tune YOLO confidence sensitivity (`15%–95%`) and target container capacity (`1–2000` chicks).
 - **Detection Logs & CSV Export**: Searchable snapshot history with Android system Share Sheet CSV export (`text/csv`, zero storage permissions required).
 - **AI Inspector DOC**: Bottom sheet assistant with Indonesian quick prompts, live frame attachment toggle, and clear chat history.
 
@@ -176,6 +178,6 @@ The APK will be generated at `app/build/outputs/apk/debug/app-debug.apk`.
    - Adjust the **Garis Hitung & Arah Prosotan** directly by dragging on the preview canvas and tap **Simpan Garis & Arah**.
    - On reCamera `model` nodes, leave **Assign ID to Object**, **Count Object**, and **Draw line for section** unchecked so edge YOLO runs at maximum FPS while **ChickSight Mobile** handles tracking and counting locally.
 
-2. **Node-RED Sync Mode (`:1880`)**
-   - Deploy `nodered/flows.json` from the [ChickSight repository](https://github.com/Muhammad-Yunus/ChickSight) on your Node-RED server (with `GEMINI_API_KEY` set in its environment for Gemini AI Inspector).
+2. **Node-RED or Pure-C SG2002 Backend (`:1880`)**
+   - Deploy `nodered/flows.json` from the [ChickSight repository](https://github.com/Muhammad-Yunus/ChickSight) on Node-RED, **or** build and run the drop-in C backend in [`backend-c/`](backend-c/README.md) directly on Sophgo SG2002 (with optional `GEMINI_API_KEY` set in its environment for Gemini AI Inspector).
    - On the login screen or **Kamera** tab in ChickSight Mobile, tap **Pindai** or enter `http://<server-ip>:1880` and tap **Hubungkan Node-RED**.
