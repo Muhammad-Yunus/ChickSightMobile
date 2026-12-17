@@ -334,10 +334,11 @@ fun LiveCameraHero(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f),
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                        contentAlignment = Alignment.CenterStart,
                     ) {
                         Surface(
                             shape = CircleShape,
@@ -370,26 +371,6 @@ fun LiveCameraHero(
                                 )
                             }
                         }
-
-                        if (liveFrame != null) {
-                            Surface(
-                                shape = CircleShape,
-                                color = CanaryYellow.copy(alpha = 0.92f),
-                                modifier = Modifier.height(34.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(horizontal = 10.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "Di layar: $frameCount",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF0A0A0A),
-                                    )
-                                }
-                            }
-                        }
                     }
 
                     Row(
@@ -401,16 +382,15 @@ fun LiveCameraHero(
                                 shape = CircleShape,
                                 color = CanaryYellow,
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .height(38.dp)
+                                    .height(48.dp)
                                     .clip(CircleShape)
                                     .clickable(enabled = !savingSnapshot) { onSaveSnapshot() }
                                     .testTag("hero_save_snapshot_button"),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
                                     Icon(Icons.Filled.Save, contentDescription = "Simpan Snapshot", tint = Color(0xFF0A0A0A), modifier = Modifier.size(15.dp))
                                     Text(
@@ -418,6 +398,7 @@ fun LiveCameraHero(
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF0A0A0A),
+                                        maxLines = 1,
                                     )
                                 }
                             }
@@ -434,7 +415,7 @@ fun LiveCameraHero(
                                 .testTag("hero_open_camera_button"),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -443,6 +424,7 @@ fun LiveCameraHero(
                                     text = "Kamera",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color.White,
+                                    maxLines = 1,
                                 )
                             }
                         }
@@ -596,11 +578,36 @@ fun LiveCameraHero(
                 // Bottom Helper Bar
                 when {
                     liveFrame?.missingImage == true -> {
-                        Text(
-                            text = "Kamera terhubung dalam mode deteksi cepat (pelacak aktif). Aktifkan Base64 image atau MJPEG untuk video.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = CanaryYellow.copy(alpha = 0.90f),
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Mode deteksi cepat aktif (aktifkan Base64/MJPEG untuk video).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CanaryYellow.copy(alpha = 0.90f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.65f),
+                                modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                            ) {
+                                Text(
+                                    text = "Di layar: $frameCount",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = CanaryYellow,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
                     }
                     !hasAnyVideo && liveFrame == null -> {
                         Text(
@@ -616,11 +623,38 @@ fun LiveCameraHero(
                             LineDirection.LEFT_TO_RIGHT -> "Kiri → Kanan"
                             LineDirection.RIGHT_TO_LEFT -> "Kanan → Kiri"
                         }
-                        Text(
-                            text = "${activeBatch?.batchCode ?: "Sesi Default"} · Garis $dirText",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFE4E4E7),
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${activeBatch?.batchCode ?: "Sesi Default"} · Garis $dirText",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFE4E4E7),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                            )
+                            if (liveFrame != null) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.65f),
+                                    modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                                ) {
+                                    Text(
+                                        text = "Di layar: $frameCount",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = CanaryYellow,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
