@@ -432,12 +432,14 @@ fun LiveCameraHero(
                     }
                 }
 
-                // Center Floating Glass Gauge Card
-                if (!gaugeCollapsed) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                // Center area: expanded floating gauge only (empty when collapsed so video & line stay clear)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (!gaugeCollapsed) {
                         Surface(
                             shape = RoundedCornerShape(22.dp),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
@@ -545,101 +547,62 @@ fun LiveCameraHero(
                             }
                         }
                     }
-                } else {
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.CenterEnd,
-                    ) {
-                        Surface(
-                            shape = ControlCornerShape,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                            shadowElevation = 6.dp,
-                            modifier = Modifier
-                                .height(48.dp)
-                                .clip(ControlCornerShape)
-                                .clickable { gaugeCollapsed = false }
-                                .testTag("hero_expand_gauge_button"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = CanaryAmber, modifier = Modifier.size(16.dp))
-                                Text(
-                                    text = "$sessionCrossedCount/$targetCapacity ($fillPercent%)",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                                )
-                                Icon(Icons.Filled.OpenInFull, contentDescription = "Perbesar overlay", modifier = Modifier.size(15.dp))
-                            }
-                        }
-                    }
                 }
 
-                // Bottom Helper Bar
-                when {
-                    liveFrame?.missingImage == true -> {
-                        Row(
+                // Bottom Overlay Section: Collapsed Gauge Balloon (above) + Bottom Helper Bar
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (gaugeCollapsed) {
+                        Box(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            contentAlignment = Alignment.CenterEnd,
                         ) {
-                            Text(
-                                text = "Mode cepat aktif (video mati).",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = CanaryYellow.copy(alpha = 0.90f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 8.dp),
-                            )
                             Surface(
-                                shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.65f),
-                                modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                                shape = ControlCornerShape,
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                shadowElevation = 6.dp,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clip(ControlCornerShape)
+                                    .clickable { gaugeCollapsed = false }
+                                    .testTag("hero_expand_gauge_button"),
                             ) {
-                                Text(
-                                    text = "Di layar: $frameCount",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = CanaryYellow,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = CanaryAmber, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = "$sessionCrossedCount/$targetCapacity ($fillPercent%)",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    )
+                                    Icon(Icons.Filled.OpenInFull, contentDescription = "Perbesar overlay", modifier = Modifier.size(15.dp))
+                                }
                             }
                         }
                     }
-                    !hasAnyVideo && liveFrame == null -> {
-                        Text(
-                            text = "Kamera offline · Ketuk 'Kamera' untuk hubungkan.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFD4D4D8),
-                        )
-                    }
-                    else -> {
-                        val dirText = when (effectiveDirection) {
-                            LineDirection.TOP_TO_BOTTOM -> "Atas → Bawah"
-                            LineDirection.BOTTOM_TO_TOP -> "Bawah → Atas"
-                            LineDirection.LEFT_TO_RIGHT -> "Kiri → Kanan"
-                            LineDirection.RIGHT_TO_LEFT -> "Kanan → Kiri"
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "${activeBatch?.batchCode ?: "Sesi Default"} · Garis $dirText",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFE4E4E7),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 8.dp),
-                            )
-                            if (liveFrame != null) {
+
+                    // Bottom Helper Bar
+                    when {
+                        liveFrame?.missingImage == true -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Mode cepat aktif (video mati).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CanaryYellow.copy(alpha = 0.90f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
+                                )
                                 Surface(
                                     shape = CircleShape,
                                     color = Color.Black.copy(alpha = 0.65f),
@@ -653,6 +616,53 @@ fun LiveCameraHero(
                                         maxLines = 1,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                     )
+                                }
+                            }
+                        }
+                        !hasAnyVideo && liveFrame == null -> {
+                            Text(
+                                text = "Kamera offline · Ketuk 'Kamera' untuk hubungkan.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFD4D4D8),
+                            )
+                        }
+                        else -> {
+                            val dirText = when (effectiveDirection) {
+                                LineDirection.TOP_TO_BOTTOM -> "Atas → Bawah"
+                                LineDirection.BOTTOM_TO_TOP -> "Bawah → Atas"
+                                LineDirection.LEFT_TO_RIGHT -> "Kiri → Kanan"
+                                LineDirection.RIGHT_TO_LEFT -> "Kanan → Kiri"
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${activeBatch?.batchCode ?: "Sesi Default"} · Garis $dirText",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFE4E4E7),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
+                                )
+                                if (liveFrame != null) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.65f),
+                                        modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                                    ) {
+                                        Text(
+                                            text = "Di layar: $frameCount",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = CanaryYellow,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
