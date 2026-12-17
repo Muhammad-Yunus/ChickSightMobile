@@ -17,6 +17,9 @@
 #include "cvi_vpss.h"
 #include "tdl_sdk.h"
 #include "tdl_utils.h"
+#if defined(CHICKSIGHT_TDL_DLOPEN) && CHICKSIGHT_TDL_DLOPEN
+#include <dlfcn.h>
+#endif
 #endif
 
 #define FRAME_QUEUE_CAP 4
@@ -74,7 +77,132 @@ struct cs_pipeline {
     char class_labels[CS_MAX_CLASS_LABELS][33];
     int class_labels_count;
     double model_default_tscore;
+
+#if defined(CHICKSIGHT_SG2002_TDL) && CHICKSIGHT_SG2002_TDL && defined(CHICKSIGHT_TDL_DLOPEN) && CHICKSIGHT_TDL_DLOPEN
+    struct {
+        void *vpss_so;
+        void *tdl_so;
+        bool vpss_ready;
+        bool tdl_ready;
+        CVI_S32 (*vpss_get_chn_frame)(VPSS_GRP, VPSS_CHN, VIDEO_FRAME_INFO_S *, CVI_S32);
+        CVI_S32 (*vpss_release_chn_frame)(VPSS_GRP, VPSS_CHN, const VIDEO_FRAME_INFO_S *);
+        TDLHandle (*tdl_create_handle)(int32_t);
+        int32_t (*tdl_destroy_handle)(TDLHandle);
+        TDLImage (*tdl_wrap_frame)(void *, bool, bool);
+        int32_t (*tdl_destroy_image)(TDLImage);
+        int32_t (*tdl_open_model)(TDLHandle, TDLModel, const char *, const char *, int);
+        int32_t (*tdl_close_model)(TDLHandle, TDLModel);
+        int32_t (*tdl_set_threshold)(TDLHandle, TDLModel, float);
+        int32_t (*tdl_detection)(TDLHandle, TDLModel, TDLImage, TDLObject *);
+        int32_t (*tdl_tracking)(TDLHandle, uint64_t, TDLObject *, TDLTracker *);
+        int32_t (*tdl_release_obj_meta)(TDLObject *);
+        int32_t (*tdl_release_track_meta)(TDLTracker *);
+        int32_t (*tdl_encode_frame_raw)(TDLHandle, TDLImage, int, uint8_t **, uint32_t *);
+    } dyn;
+#endif
 };
+
+#if defined(CHICKSIGHT_SG2002_TDL) && CHICKSIGHT_SG2002_TDL
+#if defined(CHICKSIGHT_TDL_DLOPEN) && CHICKSIGHT_TDL_DLOPEN
+static void *dlopen_probe_paths(const char *env_var, const char *const *candidates, int count) {
+    const char *override = env_var ? getenv(env_var) : NULL;
+    if (override && override[0]) {
+        void *h = dlopen(override, RTLD_NOW | RTLD_LOCAL);
+        if (h) return h;
+    }
+    for (int i = 0; i < count; i++) {
+        void *h = dlopen(candidates[i], RTLD_NOW | RTLD_LOCAL);
+        if (h) return h;
+    }
+    return NULL;
+}
+
+static void tdl_dyn_init(cs_pipeline_t *p) {
+    static const char *const vpss_paths[] = {
+        "/opt/chicksight/lib/libvpss.so",
+        "/mnt/data/chicksight/lib/libvpss.so",
+        "/mnt/system/lib/libvpss.so",
+        "/mnt/system/usr/lib/libvpss.so",
+        "/usr/lib/libvpss.so",
+        "/usr/local/lib/libvpss.so",
+        "libvpss.so"
+    };
+    static const char *const tdl_paths[] = {
+        "/opt/chicksight/lib/libtdl_core.so",
+        "/mnt/data/chicksight/lib/libtdl_core.so",
+        "/mnt/system/lib/libtdl_core.so",
+        "/mnt/system/usr/lib/libtdl_core.so",
+        "/usr/lib/libtdl_core.so",
+        "/usr/local/lib/libtdl_core.so",
+        "libtdl_core.so"
+    };
+
+    p->dyn.vpss_so = dlopen_probe_paths("CHICKSIGHT_VPSS_LIB", vpss_paths, (int)(sizeof(vpss_paths) / sizeof(vpss_paths[0])));
+    if (p->dyn.vpss_so) {
+        p->dyn.vpss_get_chn_frame = (CVI_S32 (*)(VPSS_GRP, VPSS_CHN, VIDEO_FRAME_INFO_S *, CVI_S32))dlsym(p->dyn.vpss_so, "CVI_VPSS_GetChnFrame");
+        p->dyn.vpss_release_chn_frame = (CVI_S32 (*)(VPSS_GRP, VPSS_CHN, const VIDEO_FRAME_INFO_S *))dlsym(p->dyn.vpss_so, "CVI_VPSS_ReleaseChnFrame");
+        p->dyn.vpss_ready = (p->dyn.vpss_get_chn_frame != NULL && p->dyn.vpss_release_chn_frame != NULL);
+    }
+
+    p->dyn.tdl_so = dlopen_probe_paths("CHICKSIGHT_TDL_LIB", tdl_paths, (int)(sizeof(tdl_paths) / sizeof(tdl_paths[0])));
+    if (p->dyn.tdl_so) {
+        p->dyn.tdl_create_handle = (TDLHandle (*)(int32_t))dlsym(p->dyn.tdl_so, "TDL_CreateHandle");
+        p->dyn.tdl_destroy_handle = (int32_t (*)(TDLHandle))dlsym(p->dyn.tdl_so, "TDL_DestroyHandle");
+        p->dyn.tdl_wrap_frame = (TDLImage (*)(void *, bool, bool))dlsym(p->dyn.tdl_so, "TDL_WrapFrame");
+        p->dyn.tdl_destroy_image = (int32_t (*)(TDLImage))dlsym(p->dyn.tdl_so, "TDL_DestroyImage");
+        p->dyn.tdl_open_model = (int32_t (*)(TDLHandle, TDLModel, const char *, const char *, int))dlsym(p->dyn.tdl_so, "TDL_OpenModel");
+        p->dyn.tdl_close_model = (int32_t (*)(TDLHandle, TDLModel))dlsym(p->dyn.tdl_so, "TDL_CloseModel");
+        p->dyn.tdl_set_threshold = (int32_t (*)(TDLHandle, TDLModel, float))dlsym(p->dyn.tdl_so, "TDL_SetModelThreshold");
+        p->dyn.tdl_detection = (int32_t (*)(TDLHandle, TDLModel, TDLImage, TDLObject *))dlsym(p->dyn.tdl_so, "TDL_Detection");
+        p->dyn.tdl_tracking = (int32_t (*)(TDLHandle, uint64_t, TDLObject *, TDLTracker *))dlsym(p->dyn.tdl_so, "TDL_Tracking");
+        p->dyn.tdl_release_obj_meta = (int32_t (*)(TDLObject *))dlsym(p->dyn.tdl_so, "TDL_ReleaseObjectMeta");
+        p->dyn.tdl_release_track_meta = (int32_t (*)(TDLTracker *))dlsym(p->dyn.tdl_so, "TDL_ReleaseTrackMeta");
+        p->dyn.tdl_encode_frame_raw = (int32_t (*)(TDLHandle, TDLImage, int, uint8_t **, uint32_t *))dlsym(p->dyn.tdl_so, "TDL_EncodeFrameRaw");
+        p->dyn.tdl_ready = (p->dyn.tdl_create_handle && p->dyn.tdl_destroy_handle &&
+                            p->dyn.tdl_wrap_frame && p->dyn.tdl_destroy_image &&
+                            p->dyn.tdl_open_model && p->dyn.tdl_close_model &&
+                            p->dyn.tdl_detection && p->dyn.tdl_release_obj_meta);
+    }
+}
+
+static void tdl_dyn_shutdown(cs_pipeline_t *p) {
+    if (p->dyn.tdl_so) { dlclose(p->dyn.tdl_so); p->dyn.tdl_so = NULL; }
+    if (p->dyn.vpss_so) { dlclose(p->dyn.vpss_so); p->dyn.vpss_so = NULL; }
+    p->dyn.tdl_ready = false;
+    p->dyn.vpss_ready = false;
+}
+
+#define CS_VPSS_GetChnFrame(p, g, c, vf, ms)     ((p)->dyn.vpss_get_chn_frame ? (p)->dyn.vpss_get_chn_frame((g), (c), (vf), (ms)) : -1)
+#define CS_VPSS_ReleaseChnFrame(p, g, c, vf)     ((p)->dyn.vpss_release_chn_frame ? (p)->dyn.vpss_release_chn_frame((g), (c), (vf)) : -1)
+#define CS_TDL_CreateHandle(p, dev)              ((p)->dyn.tdl_create_handle ? (p)->dyn.tdl_create_handle((dev)) : NULL)
+#define CS_TDL_DestroyHandle(p, h)               ((p)->dyn.tdl_destroy_handle ? (p)->dyn.tdl_destroy_handle((h)) : -1)
+#define CS_TDL_WrapFrame(p, f, own, pre)         ((p)->dyn.tdl_wrap_frame ? (p)->dyn.tdl_wrap_frame((f), (own), (pre)) : NULL)
+#define CS_TDL_DestroyImage(p, img)              ((p)->dyn.tdl_destroy_image ? (p)->dyn.tdl_destroy_image((img)) : -1)
+#define CS_TDL_OpenModel(p, h, m, mp, cfg, dev)  ((p)->dyn.tdl_open_model ? (p)->dyn.tdl_open_model((h), (m), (mp), (cfg), (dev)) : -1)
+#define CS_TDL_CloseModel(p, h, m)               ((p)->dyn.tdl_close_model ? (p)->dyn.tdl_close_model((h), (m)) : -1)
+#define CS_TDL_SetModelThreshold(p, h, m, th)    ((p)->dyn.tdl_set_threshold ? (p)->dyn.tdl_set_threshold((h), (m), (th)) : 0)
+#define CS_TDL_Detection(p, h, m, img, meta)     ((p)->dyn.tdl_detection ? (p)->dyn.tdl_detection((h), (m), (img), (meta)) : -1)
+#define CS_TDL_Tracking(p, h, fid, om, tm)       ((p)->dyn.tdl_tracking ? (p)->dyn.tdl_tracking((h), (fid), (om), (tm)) : -1)
+#define CS_TDL_ReleaseObjectMeta(p, om)          ((p)->dyn.tdl_release_obj_meta ? (p)->dyn.tdl_release_obj_meta((om)) : -1)
+#define CS_TDL_ReleaseTrackMeta(p, tm)           ((p)->dyn.tdl_release_track_meta ? (p)->dyn.tdl_release_track_meta((tm)) : -1)
+#define CS_TDL_EncodeFrameRaw(p, h, img, c, b, s) ((p)->dyn.tdl_encode_frame_raw ? (p)->dyn.tdl_encode_frame_raw((h), (img), (c), (b), (s)) : -1)
+#else
+#define CS_VPSS_GetChnFrame(p, g, c, vf, ms)     CVI_VPSS_GetChnFrame((g), (c), (vf), (ms))
+#define CS_VPSS_ReleaseChnFrame(p, g, c, vf)     CVI_VPSS_ReleaseChnFrame((g), (c), (vf))
+#define CS_TDL_CreateHandle(p, dev)              TDL_CreateHandle((dev))
+#define CS_TDL_DestroyHandle(p, h)               TDL_DestroyHandle((h))
+#define CS_TDL_WrapFrame(p, f, own, pre)         TDL_WrapFrame((f), (own), (pre))
+#define CS_TDL_DestroyImage(p, img)              TDL_DestroyImage((img))
+#define CS_TDL_OpenModel(p, h, m, mp, cfg, dev)  TDL_OpenModel((h), (m), (mp), (cfg), (dev))
+#define CS_TDL_CloseModel(p, h, m)               TDL_CloseModel((h), (m))
+#define CS_TDL_SetModelThreshold(p, h, m, th)    TDL_SetModelThreshold((h), (m), (th))
+#define CS_TDL_Detection(p, h, m, img, meta)     TDL_Detection((h), (m), (img), (meta))
+#define CS_TDL_Tracking(p, h, fid, om, tm)       TDL_Tracking((h), (fid), (om), (tm))
+#define CS_TDL_ReleaseObjectMeta(p, om)          TDL_ReleaseObjectMeta((om))
+#define CS_TDL_ReleaseTrackMeta(p, tm)           TDL_ReleaseTrackMeta((tm))
+#define CS_TDL_EncodeFrameRaw(p, h, img, c, b, s) TDL_EncodeFrameRaw((h), (img), (c), (b), (s))
+#endif
+#endif
 
 static void trim_ws(char *s) {
     if (!s) return;
@@ -174,11 +302,11 @@ static void free_queued_frame(cs_pipeline_t *p, cs_queued_frame_t *qf) {
     qf->jpeg_b64 = NULL;
 #if defined(CHICKSIGHT_SG2002_TDL) && CHICKSIGHT_SG2002_TDL
     if (qf->tdl_image) {
-        TDL_DestroyImage(qf->tdl_image);
+        CS_TDL_DestroyImage(p, qf->tdl_image);
         qf->tdl_image = NULL;
     }
     if (qf->has_vframe) {
-        CVI_VPSS_ReleaseChnFrame(p->cfg.vpss_grp, p->cfg.vpss_chn, &qf->vframe);
+        CS_VPSS_ReleaseChnFrame(p, p->cfg.vpss_grp, p->cfg.vpss_chn, &qf->vframe);
         qf->has_vframe = false;
     }
 #else
@@ -373,25 +501,41 @@ static void *vpss_capture_thread_fn(void *arg) {
 
     uint64_t frame_seq = 0;
 #if defined(CHICKSIGHT_SG2002_TDL) && CHICKSIGHT_SG2002_TDL
+#if defined(CHICKSIGHT_TDL_DLOPEN) && CHICKSIGHT_TDL_DLOPEN
+    if (!p->dyn.vpss_ready || !p->dyn.tdl_ready) {
+        fprintf(stderr,
+                "[ChickSight] SG2002 runtime missing (vpss_ready=%d, tdl_ready=%d). "
+                "Place libvpss.so/libtdl_core.so in /opt/chicksight/lib or /usr/lib for hardware capture; "
+                "HTTP/WS API remains active.\n",
+                p->dyn.vpss_ready ? 1 : 0, p->dyn.tdl_ready ? 1 : 0);
+        pthread_mutex_lock(&p->stats_lock);
+        p->stats.vpss_running = false;
+        pthread_mutex_unlock(&p->stats_lock);
+        while (__atomic_load_n(&p->running, __ATOMIC_ACQUIRE)) {
+            cs_sleep_ms(100);
+        }
+        return NULL;
+    }
+#endif
     TDLHandle vpss_enc_handle = NULL;
     if (p->cfg.enable_jpeg_preview) {
-        vpss_enc_handle = TDL_CreateHandle(0);
+        vpss_enc_handle = CS_TDL_CreateHandle(p, 0);
     }
     int enc_fail_streak = 0;
     while (__atomic_load_n(&p->running, __ATOMIC_ACQUIRE)) {
         VIDEO_FRAME_INFO_S vframe;
         memset(&vframe, 0, sizeof(vframe));
-        CVI_S32 ret = CVI_VPSS_GetChnFrame(p->cfg.vpss_grp, p->cfg.vpss_chn, &vframe, 1000);
+        CVI_S32 ret = CS_VPSS_GetChnFrame(p, p->cfg.vpss_grp, p->cfg.vpss_chn, &vframe, 1000);
         if (ret != 0 || vframe.stVFrame.u32Width == 0 || vframe.stVFrame.u32Height == 0) {
             if (ret == 0) {
-                CVI_VPSS_ReleaseChnFrame(p->cfg.vpss_grp, p->cfg.vpss_chn, &vframe);
+                CS_VPSS_ReleaseChnFrame(p, p->cfg.vpss_grp, p->cfg.vpss_chn, &vframe);
             }
             cs_sleep_ms(10);
             continue;
         }
-        TDLImage wrapped = TDL_WrapFrame(&vframe, false, false);
+        TDLImage wrapped = CS_TDL_WrapFrame(p, &vframe, false, false);
         if (!wrapped) {
-            CVI_VPSS_ReleaseChnFrame(p->cfg.vpss_grp, p->cfg.vpss_chn, &vframe);
+            CS_VPSS_ReleaseChnFrame(p, p->cfg.vpss_grp, p->cfg.vpss_chn, &vframe);
             cs_sleep_ms(5);
             continue;
         }
@@ -416,18 +560,18 @@ static void *vpss_capture_thread_fn(void *arg) {
             if (p->cfg.jpeg_vpss_chn >= 0 && p->cfg.jpeg_vpss_chn != p->cfg.vpss_chn) {
                 VIDEO_FRAME_INFO_S jframe;
                 memset(&jframe, 0, sizeof(jframe));
-                if (CVI_VPSS_GetChnFrame(p->cfg.vpss_grp, p->cfg.jpeg_vpss_chn, &jframe, 200) == 0) {
-                    TDLImage jwrapped = TDL_WrapFrame(&jframe, false, false);
+                if (CS_VPSS_GetChnFrame(p, p->cfg.vpss_grp, p->cfg.jpeg_vpss_chn, &jframe, 200) == 0) {
+                    TDLImage jwrapped = CS_TDL_WrapFrame(p, &jframe, false, false);
                     if (jwrapped) {
-                        enc_rc = TDL_EncodeFrameRaw(vpss_enc_handle, jwrapped, p->cfg.venc_chn,
-                                                    &enc_buf, &enc_sz);
-                        TDL_DestroyImage(jwrapped);
+                        enc_rc = CS_TDL_EncodeFrameRaw(p, vpss_enc_handle, jwrapped, p->cfg.venc_chn,
+                                                       &enc_buf, &enc_sz);
+                        CS_TDL_DestroyImage(p, jwrapped);
                     }
-                    CVI_VPSS_ReleaseChnFrame(p->cfg.vpss_grp, p->cfg.jpeg_vpss_chn, &jframe);
+                    CS_VPSS_ReleaseChnFrame(p, p->cfg.vpss_grp, p->cfg.jpeg_vpss_chn, &jframe);
                 }
             } else {
-                enc_rc = TDL_EncodeFrameRaw(vpss_enc_handle, wrapped, p->cfg.venc_chn,
-                                            &enc_buf, &enc_sz);
+                enc_rc = CS_TDL_EncodeFrameRaw(p, vpss_enc_handle, wrapped, p->cfg.venc_chn,
+                                               &enc_buf, &enc_sz);
             }
             if (enc_rc == 0 && enc_buf && enc_sz > 0) {
                 enc_fail_streak = 0;
@@ -448,7 +592,7 @@ static void *vpss_capture_thread_fn(void *arg) {
         p->stats.captured_frames++;
         pthread_mutex_unlock(&p->stats_lock);
     }
-    if (vpss_enc_handle) TDL_DestroyHandle(vpss_enc_handle);
+    if (vpss_enc_handle) CS_TDL_DestroyHandle(p, vpss_enc_handle);
 #else
     int period_ms = p->cfg.sim_fps > 0 ? (1000 / p->cfg.sim_fps) : 100;
     if (period_ms < 10) period_ms = 10;
@@ -499,12 +643,12 @@ static void *tpu_inference_thread_fn(void *arg) {
     pthread_mutex_unlock(&p->stats_lock);
 
 #if defined(CHICKSIGHT_SG2002_TDL) && CHICKSIGHT_SG2002_TDL
-    TDLHandle tdl_handle = TDL_CreateHandle(0);
+    TDLHandle tdl_handle = CS_TDL_CreateHandle(p, 0);
     TDLModel model_id = resolve_tdl_model(p->cfg.model_type, p->cfg.model_path);
     bool model_ok = false;
     if (tdl_handle && p->cfg.model_path[0]) {
         const char *mcfg = p->cfg.model_config_json[0] ? p->cfg.model_config_json : NULL;
-        if (TDL_OpenModel(tdl_handle, model_id, p->cfg.model_path, mcfg, p->cfg.vpss_dev) == 0) {
+        if (CS_TDL_OpenModel(p, tdl_handle, model_id, p->cfg.model_path, mcfg, p->cfg.vpss_dev) == 0) {
             model_ok = true;
         }
     }
@@ -548,15 +692,15 @@ static void *tpu_inference_thread_fn(void *arg) {
             if (tdl_thresh < 0.05) tdl_thresh = 0.05;
             if (tdl_thresh > 0.95) tdl_thresh = 0.95;
             if (fabs(tdl_thresh - last_set_thresh) > 0.01) {
-                TDL_SetModelThreshold(tdl_handle, model_id, (float)tdl_thresh);
+                CS_TDL_SetModelThreshold(p, tdl_handle, model_id, (float)tdl_thresh);
                 last_set_thresh = tdl_thresh;
             }
             TDLObject obj_meta;
             memset(&obj_meta, 0, sizeof(obj_meta));
-            if (TDL_Detection(tdl_handle, model_id, slot.tdl_image, &obj_meta) == 0) {
+            if (CS_TDL_Detection(p, tdl_handle, model_id, slot.tdl_image, &obj_meta) == 0) {
                 TDLTracker track_meta;
                 memset(&track_meta, 0, sizeof(track_meta));
-                (void)TDL_Tracking(tdl_handle, slot.frame_id, &obj_meta, &track_meta);
+                (void)CS_TDL_Tracking(p, tdl_handle, slot.frame_id, &obj_meta, &track_meta);
                 double fw = (double)(base_frame.frame_width > 0 ? base_frame.frame_width : 1);
                 double fh = (double)(base_frame.frame_height > 0 ? base_frame.frame_height : 1);
                 bool track_claimed[CS_MAX_BOXES];
@@ -640,8 +784,8 @@ static void *tpu_inference_thread_fn(void *arg) {
                                  (unsigned long long)oi->track_id);
                     }
                 }
-                TDL_ReleaseTrackMeta(&track_meta);
-                TDL_ReleaseObjectMeta(&obj_meta);
+                CS_TDL_ReleaseTrackMeta(p, &track_meta);
+                CS_TDL_ReleaseObjectMeta(p, &obj_meta);
             }
         }
 #else
@@ -706,8 +850,8 @@ static void *tpu_inference_thread_fn(void *arg) {
 
 #if defined(CHICKSIGHT_SG2002_TDL) && CHICKSIGHT_SG2002_TDL
     if (tdl_handle) {
-        if (model_ok) TDL_CloseModel(tdl_handle, model_id);
-        TDL_DestroyHandle(tdl_handle);
+        if (model_ok) CS_TDL_CloseModel(p, tdl_handle, model_id);
+        CS_TDL_DestroyHandle(p, tdl_handle);
     }
 #endif
     pthread_mutex_lock(&p->stats_lock);
@@ -725,6 +869,9 @@ cs_pipeline_t *cs_pipeline_start(const cs_config_t *cfg, cs_store_t *store, cs_w
     p->running = true;
     p->class_labels_count = cs_pipeline_load_class_labels(
         &p->cfg, p->class_labels, CS_MAX_CLASS_LABELS, &p->model_default_tscore);
+#if defined(CHICKSIGHT_SG2002_TDL) && CHICKSIGHT_SG2002_TDL && defined(CHICKSIGHT_TDL_DLOPEN) && CHICKSIGHT_TDL_DLOPEN
+    tdl_dyn_init(p);
+#endif
     pthread_mutex_init(&p->stats_lock, NULL);
     pthread_mutex_init(&p->q_lock, NULL);
     pthread_cond_init(&p->q_not_empty, NULL);
@@ -756,6 +903,9 @@ void cs_pipeline_stop(cs_pipeline_t *p) {
     }
     pthread_mutex_unlock(&p->q_lock);
 
+#if defined(CHICKSIGHT_SG2002_TDL) && CHICKSIGHT_SG2002_TDL && defined(CHICKSIGHT_TDL_DLOPEN) && CHICKSIGHT_TDL_DLOPEN
+    tdl_dyn_shutdown(p);
+#endif
     pthread_cond_destroy(&p->q_not_empty);
     pthread_mutex_destroy(&p->q_lock);
     pthread_mutex_destroy(&p->stats_lock);

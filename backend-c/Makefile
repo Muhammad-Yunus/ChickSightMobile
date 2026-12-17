@@ -8,7 +8,7 @@ CORE_SRCS = src/cs_common.c src/cs_crypto.c src/cs_tracker.c src/cs_store.c \
             src/cs_store_detect.c src/cs_ws_hub.c src/cs_pipeline.c \
             src/cs_http_handlers.c src/cs_http_server.c third_party/cjson/cJSON.c
 
-.PHONY: all test sg2002-objs clean
+.PHONY: all test sg2002-objs sg2002-bin clean
 
 all: build/chicksight-backend
 
@@ -33,12 +33,21 @@ sg2002-objs: | build
 	@for f in $(CORE_SRCS) src/main.c; do \
 		obj="build/sg2002_objs/$$(basename $$f .c).o"; \
 		$(RISCV_CC) $(CFLAGS_COMMON) -march=rv64gc -mabi=lp64d -fsigned-char \
-			-DCHICKSIGHT_SG2002_TDL=1 -D__CV181X__ -DCHICKSIGHT_USE_LIBCURL=0 \
+			-DCHICKSIGHT_SG2002_TDL=1 -DCHICKSIGHT_TDL_DLOPEN=0 -D__CV181X__ -DCHICKSIGHT_USE_LIBCURL=0 \
 			-I$(TDL_SDK_ROOT)/include/c_apis -I$(TDL_SDK_ROOT)/include \
 			-I$(CVI_MPI_ROOT)/include -I$(CVI_MPI_ROOT)/include/linux \
 			-c $$f -o $$obj || exit 1; \
 	done
 	@echo "RISC-V SG2002 TDL+VPSS objects compiled cleanly!"
+
+# Link a standalone RISC-V binary using runtime dlopen binding to target libtdl_core.so / libvpss.so
+sg2002-bin: | build
+	$(RISCV_CC) $(CFLAGS_COMMON) -march=rv64gc -mabi=lp64d -fsigned-char \
+		-DCHICKSIGHT_SG2002_TDL=1 -DCHICKSIGHT_TDL_DLOPEN=1 -D__CV181X__ -DCHICKSIGHT_USE_LIBCURL=0 \
+		-I$(TDL_SDK_ROOT)/include/c_apis -I$(TDL_SDK_ROOT)/include \
+		-I$(CVI_MPI_ROOT)/include -I$(CVI_MPI_ROOT)/include/linux \
+		$(CORE_SRCS) src/main.c -o build/chicksight-backend-riscv64 -lm -lpthread -ldl
+	@echo "RISC-V SG2002 binary linked cleanly: build/chicksight-backend-riscv64"
 
 clean:
 	rm -rf build

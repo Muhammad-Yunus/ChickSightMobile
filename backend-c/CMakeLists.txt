@@ -6,6 +6,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
 option(CHICKSIGHT_SG2002_TDL "Enable Sophgo SG2002 VPSS + TDL SDK (.cvimodel) hardware pipeline" OFF)
+option(CHICKSIGHT_TDL_DLOPEN "Dynamically resolve libtdl_core.so & libvpss.so at runtime via dlopen" ON)
 option(CHICKSIGHT_USE_LIBCURL "Enable libcurl HTTPS client for Gemini /api/ai/analyze" ON)
 option(CHICKSIGHT_BUILD_TESTS "Build pure-C unit tests" ON)
 option(CHICKSIGHT_OBJ_ONLY "Compile SG2002 C translation units without target shared library link" OFF)
@@ -38,6 +39,11 @@ target_compile_definitions(chicksight_core PUBLIC _POSIX_C_SOURCE=200809L)
 
 if(CHICKSIGHT_SG2002_TDL)
     target_compile_definitions(chicksight_core PUBLIC CHICKSIGHT_SG2002_TDL=1 __CV181X__)
+    if(CHICKSIGHT_TDL_DLOPEN)
+        target_compile_definitions(chicksight_core PUBLIC CHICKSIGHT_TDL_DLOPEN=1)
+    else()
+        target_compile_definitions(chicksight_core PUBLIC CHICKSIGHT_TDL_DLOPEN=0)
+    endif()
     target_include_directories(chicksight_core PUBLIC
         ${TDL_SDK_ROOT}/include/c_apis
         ${TDL_SDK_ROOT}/include
@@ -45,7 +51,7 @@ if(CHICKSIGHT_SG2002_TDL)
         ${CVI_MPI_ROOT}/include/linux
     )
 else()
-    target_compile_definitions(chicksight_core PUBLIC CHICKSIGHT_SG2002_TDL=0)
+    target_compile_definitions(chicksight_core PUBLIC CHICKSIGHT_SG2002_TDL=0 CHICKSIGHT_TDL_DLOPEN=0)
 endif()
 
 if(CHICKSIGHT_USE_LIBCURL)
@@ -76,12 +82,16 @@ if(NOT CHICKSIGHT_OBJ_ONLY)
     endif()
 
     if(CHICKSIGHT_SG2002_TDL)
-        if(SG2002_SYSROOT)
-            target_link_directories(chicksight-backend PRIVATE ${SG2002_SYSROOT}/lib ${SG2002_SYSROOT}/usr/lib)
+        if(CHICKSIGHT_TDL_DLOPEN)
+            target_link_libraries(chicksight-backend PRIVATE dl)
+        else()
+            if(SG2002_SYSROOT)
+                target_link_directories(chicksight-backend PRIVATE ${SG2002_SYSROOT}/lib ${SG2002_SYSROOT}/usr/lib)
+            endif()
+            target_link_libraries(chicksight-backend PRIVATE
+                tdl_core tdl_utils vpss sys vb vi venc cvikernel cviruntime cvimath dl stdc++
+            )
         endif()
-        target_link_libraries(chicksight-backend PRIVATE
-            tdl_core tdl_utils vpss sys vb vi venc cvikernel cviruntime cvimath dl stdc++
-        )
     endif()
 endif()
 
