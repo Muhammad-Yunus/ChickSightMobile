@@ -398,6 +398,26 @@ class LocalStoreEngine internal constructor(
         writeRoot(root)
     }
 
+    fun resetActiveBatchCounter(token: String?) = synchronized(lock) {
+        val root = readRoot()
+        val u = authenticate(root, token) ?: throw UnauthorizedException()
+        val userId = u.getInt("id")
+        val batches = root.optJSONArray("batches") ?: return@synchronized
+        var activeBatchObj: JSONObject? = null
+        for (i in 0 until batches.length()) {
+            val b = batches.optJSONObject(i) ?: continue
+            if (b.optInt("userId") == userId && b.optString("status") == "active") {
+                if (activeBatchObj == null || b.optString("startedAt") > activeBatchObj.optString("startedAt")) {
+                    activeBatchObj = b
+                }
+            }
+        }
+        if (activeBatchObj != null) {
+            activeBatchObj.put("countedTotal", 0)
+            writeRoot(root)
+        }
+    }
+
     fun getSnapshots(token: String?, limit: Int = 100): List<DetectionSnapshot> = synchronized(lock) {
         val root = readRoot()
         val u = authenticate(root, token) ?: throw UnauthorizedException()

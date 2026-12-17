@@ -285,6 +285,11 @@ class NodeRedApiClient(
         executeJson(baseUrl, "/api/batches/$id", "DELETE", token = token)
     }
 
+    suspend fun resetBatchCounter(baseUrl: String, token: String, id: Int) {
+        val body = JSONObject().put("countedTotal", 0)
+        executeJson(baseUrl, "/api/batches/$id", "PATCH", body, token)
+    }
+
     suspend fun getSnapshots(baseUrl: String, token: String, limit: Int = 100): List<DetectionSnapshot> {
         val arr = JSONArray(executeJson(baseUrl, "/api/snapshots?limit=$limit", "GET", token = token))
         return (0 until arr.length()).mapNotNull { idx ->

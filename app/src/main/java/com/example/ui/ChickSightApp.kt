@@ -782,6 +782,7 @@ private fun OverviewBentoDashboard(
                     savingSnapshot = uiState.savingSnapshot,
                     onSaveSnapshot = viewModel::saveManualSnapshot,
                     onOpenCameraSetup = { viewModel.setActiveSection(NavSection.CAMERA) },
+                    onResetCounter = viewModel::resetSessionCounter,
                 )
 
                 InferencePerformanceCard(
@@ -840,6 +841,7 @@ private fun OverviewBentoDashboard(
             savingSnapshot = uiState.savingSnapshot,
             onSaveSnapshot = viewModel::saveManualSnapshot,
             onOpenCameraSetup = { viewModel.setActiveSection(NavSection.CAMERA) },
+            onResetCounter = viewModel::resetSessionCounter,
         )
 
         MetricCardsGrid(

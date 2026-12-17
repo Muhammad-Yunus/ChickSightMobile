@@ -890,6 +890,60 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun resetSessionCounter() {
+        val state = _uiState.value
+        val token = state.token
+        val expectedEpoch = sessionEpoch.get()
+        val activeBatchId = state.dashboard?.activeBatch?.id
+
+        refreshJob?.cancel()
+        refreshSeq.incrementAndGet()
+        synchronized(trackingLock) {
+            tracker.reset()
+            pendingCrossedDelta = 0
+            lastAutoSyncMs = 0L
+        }
+
+        _uiState.update { prev ->
+            val dash = prev.dashboard
+            val updatedDash = if (dash != null && dash.activeBatch != null) {
+                dash.copy(activeBatch = dash.activeBatch.copy(countedTotal = 0))
+            } else {
+                dash
+            }
+            val updatedFrame = prev.liveFrame?.copy(crossedDelta = 0)
+            prev.copy(
+                sessionCrossedCount = 0,
+                dashboard = updatedDash,
+                liveFrame = updatedFrame,
+            )
+        }
+
+        if (token.isNullOrBlank()) return
+        viewModelScope.launch {
+            try {
+                if (state.backendMode == BackendMode.NODERED) {
+                    if (activeBatchId != null) {
+                        nodeRedClient.resetBatchCounter(state.nodeRedUrl, token, activeBatchId)
+                    }
+                } else {
+                    withContext(Dispatchers.IO) {
+                        localStore.resetActiveBatchCounter(token)
+                    }
+                }
+                if (expectedEpoch == sessionEpoch.get()) {
+                    refreshAllData()
+                }
+            } catch (_: UnauthorizedException) {
+                if (expectedEpoch == sessionEpoch.get()) {
+                    clearSavedAuth()
+                }
+            } catch (_: Exception) {
+                // Keep local UI reset even if remote Node-RED server does not support countedTotal PATCH
+            }
+        }
+    }
+
     fun reconnectDirectWs() {
         val cfg = _uiState.value.dashboard?.cameraConfig ?: return
         ensureCameraConnections(cfg, forceReconnect = true)

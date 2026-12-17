@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
@@ -94,6 +95,7 @@ fun LiveCameraHero(
     savingSnapshot: Boolean,
     onSaveSnapshot: () -> Unit,
     onOpenCameraSetup: () -> Unit,
+    onResetCounter: () -> Unit,
 ) {
     var gaugeCollapsed by remember { mutableStateOf(false) }
 
@@ -409,23 +411,38 @@ fun LiveCameraHero(
                             shape = ControlCornerShape,
                             color = Color.Black.copy(alpha = 0.60f),
                             modifier = Modifier
-                                .height(48.dp)
+                                .size(48.dp)
                                 .clip(ControlCornerShape)
                                 .border(1.dp, Color.White.copy(alpha = 0.14f), ControlCornerShape)
                                 .clickable { onOpenCameraSetup() }
                                 .testTag("hero_open_camera_button"),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(Icons.Filled.CameraAlt, contentDescription = "Hubungkan Kamera", tint = CanaryYellow, modifier = Modifier.size(15.dp))
-                                Text(
-                                    text = "Kamera",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White,
-                                    maxLines = 1,
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.CameraAlt,
+                                    contentDescription = "Pengaturan Kamera",
+                                    tint = CanaryYellow,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = ControlCornerShape,
+                            color = Color.Black.copy(alpha = 0.60f),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(ControlCornerShape)
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), ControlCornerShape)
+                                .clickable { onResetCounter() }
+                                .testTag("hero_reset_counter_button"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.RestartAlt,
+                                    contentDescription = "Reset Hitungan",
+                                    tint = CanaryYellow,
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
