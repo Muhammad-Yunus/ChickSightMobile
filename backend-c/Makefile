@@ -1,0 +1,44 @@
+CC ?= gcc
+RISCV_CC ?= riscv64-linux-gnu-gcc
+TDL_SDK_ROOT ?= /opt/tdl_sdk
+CVI_MPI_ROOT ?= /opt/cvi_mpi
+
+CFLAGS_COMMON = -std=c11 -O2 -Wall -Wextra -pthread -D_POSIX_C_SOURCE=200809L -Iinclude -Ithird_party/cjson
+CORE_SRCS = src/cs_common.c src/cs_crypto.c src/cs_tracker.c src/cs_store.c \
+            src/cs_store_detect.c src/cs_ws_hub.c src/cs_pipeline.c \
+            src/cs_http_handlers.c src/cs_http_server.c third_party/cjson/cJSON.c
+
+.PHONY: all test sg2002-objs clean
+
+all: build/chicksight-backend
+
+build:
+	mkdir -p build
+
+build/chicksight-backend: $(CORE_SRCS) src/main.c | build
+	$(CC) $(CFLAGS_COMMON) -DCHICKSIGHT_SG2002_TDL=0 -DCHICKSIGHT_USE_LIBCURL=1 \
+		$(CORE_SRCS) src/main.c -o $@ -lm -lpthread -lcurl
+
+build/chicksight_unit_tests: $(CORE_SRCS) tests/test_unit.c | build
+	$(CC) $(CFLAGS_COMMON) -DCHICKSIGHT_SG2002_TDL=0 -DCHICKSIGHT_USE_LIBCURL=1 \
+		$(CORE_SRCS) tests/test_unit.c -o $@ -lm -lpthread -lcurl
+
+test: build/chicksight-backend build/chicksight_unit_tests
+	./build/chicksight_unit_tests
+	python3 tests/test_e2e_contract.py ./build/chicksight-backend
+
+# Verify RISC-V SG2002 cross-compilation against official Sophgo TDL SDK & CVI MPI headers
+sg2002-objs: | build
+	mkdir -p build/sg2002_objs
+	@for f in $(CORE_SRCS) src/main.c; do \
+		obj="build/sg2002_objs/$$(basename $$f .c).o"; \
+		$(RISCV_CC) $(CFLAGS_COMMON) -march=rv64gc -mabi=lp64d -fsigned-char \
+			-DCHICKSIGHT_SG2002_TDL=1 -D__CV181X__ -DCHICKSIGHT_USE_LIBCURL=0 \
+			-I$(TDL_SDK_ROOT)/include/c_apis -I$(TDL_SDK_ROOT)/include \
+			-I$(CVI_MPI_ROOT)/include -I$(CVI_MPI_ROOT)/include/linux \
+			-c $$f -o $$obj || exit 1; \
+	done
+	@echo "RISC-V SG2002 TDL+VPSS objects compiled cleanly!"
+
+clean:
+	rm -rf build

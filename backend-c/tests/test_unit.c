@@ -1,0 +1,291 @@
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#include "cs_common.h"
+#include "cs_crypto.h"
+#include "cs_pipeline.h"
+#include "cs_store.h"
+#include "cs_tracker.h"
+#include "cs_ws_hub.h"
+#include "cJSON.h"
+
+#include <assert.h>
+#include <math.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+static void test_crypto_and_rfc6455(void) {
+    char hex[65];
+    cs_sha256_hex("abc", hex);
+    assert(strcmp(hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") == 0);
+
+    const char *ws_concat = "dGhlIHNhbXBsZSBub25jZQ==258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    uint8_t sha1[20];
+    cs_sha1_bytes((const uint8_t *)ws_concat, strlen(ws_concat), sha1);
+    char b64[64];
+    cs_base64_encode(sha1, 20, b64, sizeof(b64));
+    assert(strcmp(b64, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") == 0);
+
+    char stored[128];
+    assert(cs_hash_password("RahasiaDOC123!", stored, sizeof(stored)));
+    assert(cs_verify_password("RahasiaDOC123!", stored));
+    assert(!cs_verify_password("SalahBanget", stored));
+
+    /* ISO-8601 UTC and +/-HH:MM timezone parsing */
+    int64_t ms_utc = 0, ms_wib = 0, ms_neg = 0;
+    assert(cs_parse_iso_ms("2026-01-15T10:00:00.000Z", &ms_utc));
+    assert(cs_parse_iso_ms("2026-01-15T17:00:00+07:00", &ms_wib));
+    assert(cs_parse_iso_ms("2026-01-15T04:30:00-05:30", &ms_neg));
+    assert(ms_utc == ms_wib);
+    assert(ms_utc == ms_neg);
+    printf("[PASS] test_crypto_and_rfc6455\n");
+}
+
+static void test_tracker_geometry(void) {
+    cs_counting_line_t hline = cs_config_to_counting_line(0.55, CS_DIR_TOP_TO_BOTTOM);
+    assert(fabs(hline.y1 - 0.55) < 1e-4 && fabs(hline.x2 - 1.0) < 1e-4);
+    assert(cs_did_track_cross_line(0.5, 0.45, 0.5, 0.65, &hline, CS_DIR_TOP_TO_BOTTOM));
+    assert(!cs_did_track_cross_line(0.5, 0.65, 0.5, 0.45, &hline, CS_DIR_TOP_TO_BOTTOM));
+    assert(cs_did_track_cross_line(0.5, 0.65, 0.5, 0.45, &hline, CS_DIR_BOTTOM_TO_TOP));
+
+    cs_counting_line_t vline = cs_config_to_counting_line(0.40, CS_DIR_LEFT_TO_RIGHT);
+    assert(fabs(vline.x1 - 0.40) < 1e-4 && fabs(vline.y2 - 1.0) < 1e-4);
+    assert(cs_did_track_cross_line(0.30, 0.5, 0.50, 0.5, &vline, CS_DIR_LEFT_TO_RIGHT));
+    assert(!cs_did_track_cross_line(0.50, 0.5, 0.30, 0.5, &vline, CS_DIR_LEFT_TO_RIGHT));
+    assert(cs_did_track_cross_line(0.50, 0.5, 0.30, 0.5, &vline, CS_DIR_RIGHT_TO_LEFT));
+
+    const char *raw =
+        "{\"data\":{\"resolution\":[640,480],\"boxes\":[[320,240,64,48,88,\"DOC\"],"
+        "[100,100,40,40,30,\"DOC\"]],\"tracks\":[7,8],\"perf\":[2.5,14.0,1.5],"
+        "\"lines\":[[0,55,100,55]]}}";
+    cJSON *root = cJSON_Parse(raw);
+    assert(root != NULL);
+    cs_parsed_frame_t frame;
+    assert(cs_parse_detection_json(root, 0.45, CS_COORD_CENTER, &frame));
+    assert(frame.total_count == 1); /* second box filtered below 0.45 */
+    assert(fabs(frame.boxes[0].x - 0.45) < 1e-3);
+    assert(fabs(frame.boxes[0].y - 0.45) < 1e-3);
+    assert(strcmp(frame.boxes[0].track_id, "7") == 0);
+    assert(fabs(frame.inference_ms - 18.0) < 0.2);
+    cs_free_parsed_frame(&frame);
+    cJSON_Delete(root);
+
+    /* SSCMA segments fallback box extraction */
+    const char *seg_raw =
+        "{\"data\":{\"resolution\":[640,480],\"segments\":[[[320,240,64,48,85,\"DOC\"]],[0,0]]}}";
+    cJSON *seg_root = cJSON_Parse(seg_raw);
+    assert(seg_root != NULL);
+    cs_parsed_frame_t seg_frame;
+    assert(cs_parse_detection_json(seg_root, 0.45, CS_COORD_CENTER, &seg_frame));
+    assert(seg_frame.total_count == 1);
+    assert(fabs(seg_frame.boxes[0].x - 0.45) < 1e-3);
+    cs_free_parsed_frame(&seg_frame);
+    cJSON_Delete(seg_root);
+    printf("[PASS] test_tracker_geometry\n");
+}
+
+typedef struct {
+    cs_ws_hub_t *hub;
+    int worker_id;
+} ws_stress_arg_t;
+
+static void *ws_stress_worker(void *arg) {
+    ws_stress_arg_t *wa = (ws_stress_arg_t *)arg;
+    char msg[256];
+    snprintf(msg, sizeof(msg), "{\"worker\":%d,\"payload\":\"concurrent-frame\"}", wa->worker_id);
+    for (int i = 0; i < 40; i++) {
+        cs_ws_hub_broadcast(wa->hub, 0, 1, msg);
+    }
+    return NULL;
+}
+
+static void test_ws_hub_concurrent_safety(void) {
+    cs_ws_hub_t *hub = cs_ws_hub_create();
+    assert(hub != NULL);
+    int sp0[2], sp1[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sp0) == 0);
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sp1) == 0);
+
+    int s0 = cs_ws_hub_reserve_slot(hub);
+    int s1 = cs_ws_hub_reserve_slot(hub);
+    assert(s0 >= 0 && s1 >= 0);
+    cs_ws_hub_activate_slot(hub, s0, sp0[0], 1, 0);
+    cs_ws_hub_activate_slot(hub, s1, sp1[0], 1, 0);
+
+    pthread_t th[4];
+    ws_stress_arg_t args[4];
+    for (int i = 0; i < 4; i++) {
+        args[i].hub = hub;
+        args[i].worker_id = i;
+        assert(pthread_create(&th[i], NULL, ws_stress_worker, &args[i]) == 0);
+    }
+    /* Close peer of sp1 mid-broadcast to exercise concurrent drop & single close */
+    close(sp1[1]);
+    cs_sleep_ms(10);
+    cs_ws_hub_remove_fd(hub, sp1[0]);
+    for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
+
+    close(sp0[1]);
+    cs_ws_hub_destroy(hub);
+    printf("[PASS] test_ws_hub_concurrent_safety\n");
+}
+
+static void test_store_and_multithread_pipeline(void) {
+    char db_path[] = "/tmp/cs_unit_db_XXXXXX";
+    int fd = mkstemp(db_path);
+    assert(fd >= 0);
+    close(fd);
+    unlink(db_path);
+
+    cs_store_t *store = cs_store_create(db_path);
+    assert(store != NULL);
+
+    bool has_users = true;
+    int ucnt = -1;
+    cs_store_auth_status(store, &has_users, &ucnt);
+    assert(!has_users && ucnt == 0);
+
+    char *out = NULL, *err = NULL;
+    int rc = cs_store_register(store, "Budi Peternak", "budi@hatchery.id", "Password123", &out, &err);
+    assert(rc == 201 && out != NULL);
+    cJSON *reg = cJSON_Parse(out);
+    char token[128];
+    cs_strlcpy(token, cJSON_GetObjectItemCaseSensitive(reg, "token")->valuestring, sizeof(token));
+    assert(strcmp(cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetObjectItemCaseSensitive(reg, "user"), "role")->valuestring, "admin") == 0);
+    cJSON_Delete(reg);
+    free(out); out = NULL;
+
+    /* Duplicate register returns 409 */
+    rc = cs_store_register(store, "Budi 2", "budi@hatchery.id", "Password123", &out, &err);
+    assert(rc == 409 && err != NULL);
+    free(err); err = NULL;
+
+    /* Create batch */
+    cJSON *bbody = cJSON_Parse("{\"batchCode\":\"B-001\",\"targetCount\":50}");
+    rc = cs_store_create_batch(store, token, bbody, &out);
+    cJSON_Delete(bbody);
+    assert(rc == 201);
+    cJSON *bobj = cJSON_Parse(out);
+    int bid = (int)cJSON_GetObjectItemCaseSensitive(bobj, "id")->valuedouble;
+    cJSON_Delete(bobj);
+    free(out); out = NULL;
+
+    /* Two ingest frames crossing default line [0, 55, 100, 55] top_to_bottom */
+    cJSON *f1 = cJSON_Parse("{\"boxes\":[{\"x\":0.5,\"y\":0.4,\"w\":0.1,\"h\":0.1,\"conf\":0.9,\"trackId\":\"c1\"}],\"lines\":[[0,55,100,55]]}");
+    cJSON *f2 = cJSON_Parse("{\"boxes\":[{\"x\":0.5,\"y\":0.7,\"w\":0.1,\"h\":0.1,\"conf\":0.92,\"trackId\":\"c1\"}],\"lines\":[[0,55,100,55]]}");
+    rc = cs_store_ingest_detections_http(store, token, f1, NULL, &out, &err);
+    assert(rc == 200); free(out); out = NULL;
+    rc = cs_store_ingest_detections_http(store, token, f2, NULL, &out, &err);
+    assert(rc == 200);
+    cJSON *ing = cJSON_Parse(out);
+    assert((int)cJSON_GetObjectItemCaseSensitive(ing, "crossedDelta")->valuedouble == 1);
+    cJSON_Delete(ing); free(out); out = NULL;
+    cJSON_Delete(f1); cJSON_Delete(f2);
+
+    /* Reset countedTotal via PATCH /api/batches/:id */
+    cJSON *rst = cJSON_Parse("{\"countedTotal\":0}");
+    rc = cs_store_update_batch(store, token, bid, rst, &out, &err);
+    cJSON_Delete(rst);
+    assert(rc == 200);
+    cJSON *upd = cJSON_Parse(out);
+    assert((int)cJSON_GetObjectItemCaseSensitive(upd, "countedTotal")->valuedouble == 0);
+    cJSON_Delete(upd); free(out); out = NULL;
+
+    /* Save multiple snapshots and verify dynamic CSV export growth */
+    for (int i = 0; i < 12; i++) {
+        cJSON *sn = cJSON_Parse("{\"boxes\":[{\"x\":0.3,\"y\":0.3,\"w\":0.1,\"h\":0.1,\"conf\":0.85}],\"source\":\"manual_snapshot\"}");
+        rc = cs_store_save_snapshot_http(store, token, sn, NULL, &out, &err);
+        cJSON_Delete(sn);
+        assert(rc == 201);
+        free(out); out = NULL;
+    }
+    char csv_fn[64];
+    rc = cs_store_export_csv(store, token, &out, csv_fn, sizeof(csv_fn));
+    assert(rc == 200 && strncmp(out, "id,recorded_at,", 15) == 0);
+    int lines = 0;
+    for (const char *p = out; *p; p++) if (*p == '\n') lines++;
+    assert(lines >= 12);
+    free(out); out = NULL;
+
+    /* Run multi-threaded VPSS + TPU pipeline briefly */
+    cs_ws_hub_t *hub = cs_ws_hub_create();
+    cs_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.venc_chn = 1;
+    cfg.frame_width = 640;
+    cfg.frame_height = 480;
+    cfg.sim_fps = 30;
+    cfg.sim_chicks = 3;
+    cs_pipeline_t *pipe = cs_pipeline_start(&cfg, store, hub);
+    cs_sleep_ms(350);
+    cs_pipeline_stats_t ps;
+    cs_pipeline_get_stats(pipe, &ps);
+    assert(ps.captured_frames >= 3 && ps.inferred_frames >= 3);
+    cs_pipeline_stop(pipe);
+    cs_ws_hub_destroy(hub);
+
+    /* Verify disk reload preserves user */
+    cs_store_destroy(store);
+    cs_store_t *reloaded = cs_store_create(db_path);
+    cs_store_auth_status(reloaded, &has_users, &ucnt);
+    assert(has_users && ucnt == 1);
+    cs_user_info_t ui;
+    assert(cs_store_authenticate_token(reloaded, token, &ui));
+    assert(ui.id == 1);
+    cs_store_destroy(reloaded);
+    unlink(db_path);
+    printf("[PASS] test_store_and_multithread_pipeline (captured=%llu inferred=%llu)\n",
+           (unsigned long long)ps.captured_frames, (unsigned long long)ps.inferred_frames);
+}
+
+static void test_companion_model_json_labels(void) {
+    char tmp_dir[] = "/tmp/cs_model_XXXXXX";
+    assert(mkdtemp(tmp_dir) != NULL);
+    char model_path[256], json_path[256];
+    snprintf(model_path, sizeof(model_path), "%s/doc_yolov8.cvimodel", tmp_dir);
+    snprintf(json_path, sizeof(json_path), "%s/doc_yolov8.json", tmp_dir);
+
+    FILE *fp = fopen(json_path, "wb");
+    assert(fp != NULL);
+    fputs("{\"classes\":[\"\",\"DOC\",null,\"Other\"],\"tscore\":0.52}", fp);
+    fclose(fp);
+
+    cs_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cs_strlcpy(cfg.model_path, model_path, sizeof(cfg.model_path));
+
+    char labels[CS_MAX_CLASS_LABELS][33];
+    double def_th = 0.0;
+    int n = cs_pipeline_load_class_labels(&cfg, labels, CS_MAX_CLASS_LABELS, &def_th);
+    assert(n == 4);
+    assert(strcmp(labels[0], "class_0") == 0);
+    assert(strcmp(labels[1], "DOC") == 0);
+    assert(strcmp(labels[2], "class_2") == 0);
+    assert(strcmp(labels[3], "Other") == 0);
+    assert(fabs(def_th - 0.52) < 1e-6);
+
+    cs_strlcpy(cfg.labels_csv, "ChickA, ChickB", sizeof(cfg.labels_csv));
+    n = cs_pipeline_load_class_labels(&cfg, labels, CS_MAX_CLASS_LABELS, &def_th);
+    assert(n == 2);
+    assert(strcmp(labels[0], "ChickA") == 0);
+    assert(strcmp(labels[1], "ChickB") == 0);
+
+    unlink(json_path);
+    rmdir(tmp_dir);
+    printf("[PASS] test_companion_model_json_labels\n");
+}
+
+int main(void) {
+    test_crypto_and_rfc6455();
+    test_tracker_geometry();
+    test_ws_hub_concurrent_safety();
+    test_store_and_multithread_pipeline();
+    test_companion_model_json_labels();
+    printf("ALL PURE-C UNIT TESTS PASSED!\n");
+    return 0;
+}
