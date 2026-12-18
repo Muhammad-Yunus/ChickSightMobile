@@ -46,6 +46,9 @@ struct cs_sg2002_ctx {
     CVI_RC (*cvi_get_io_tensors)(CVI_MODEL_HANDLE, CVI_TENSOR **, int32_t *, CVI_TENSOR **, int32_t *);
     CVI_RC (*cvi_forward)(CVI_MODEL_HANDLE, CVI_TENSOR *, int32_t, CVI_TENSOR *, int32_t);
     CVI_RC (*cvi_cleanup_model)(CVI_MODEL_HANDLE);
+    CVI_SHAPE (*cvi_tensor_shape)(CVI_TENSOR *);
+    void *(*cvi_tensor_ptr)(CVI_TENSOR *);
+    float (*cvi_tensor_qscale)(CVI_TENSOR *);
 
     CVI_MODEL_HANDLE cvi_model;
     CVI_TENSOR *cvi_inputs;
@@ -120,6 +123,35 @@ static int32_t get_cvi_zero_point(const CVI_TENSOR *t) {
 #endif
 }
 
+#if defined(CHICKSIGHT_HAS_CVIRUNTIME) && CHICKSIGHT_HAS_CVIRUNTIME
+static CVI_SHAPE get_cvi_shape(const cs_sg2002_ctx_t *ctx, CVI_TENSOR *t) {
+#if defined(CHICKSIGHT_TDL_DLOPEN) && CHICKSIGHT_TDL_DLOPEN
+    return ctx->cvi_tensor_shape(t);
+#else
+    (void)ctx;
+    return CVI_NN_TensorShape(t);
+#endif
+}
+
+static void *get_cvi_ptr(const cs_sg2002_ctx_t *ctx, CVI_TENSOR *t) {
+#if defined(CHICKSIGHT_TDL_DLOPEN) && CHICKSIGHT_TDL_DLOPEN
+    return ctx->cvi_tensor_ptr(t);
+#else
+    (void)ctx;
+    return CVI_NN_TensorPtr(t);
+#endif
+}
+
+static float get_cvi_qscale(const cs_sg2002_ctx_t *ctx, CVI_TENSOR *t) {
+#if defined(CHICKSIGHT_TDL_DLOPEN) && CHICKSIGHT_TDL_DLOPEN
+    return ctx->cvi_tensor_qscale(t);
+#else
+    (void)ctx;
+    return CVI_NN_TensorQuantScale(t);
+#endif
+}
+#endif
+
 cs_sg2002_ctx_t *cs_sg2002_init(const cs_config_t *cfg,
                                 const char labels[][33], int labels_count,
                                 const cs_model_meta_t *meta) {
@@ -182,8 +214,16 @@ cs_sg2002_ctx_t *cs_sg2002_init(const cs_config_t *cfg,
             dlsym(ctx->cvi_so, "CVI_NN_Forward");
         ctx->cvi_cleanup_model = (CVI_RC (*)(CVI_MODEL_HANDLE))
             dlsym(ctx->cvi_so, "CVI_NN_CleanupModel");
+        ctx->cvi_tensor_shape = (CVI_SHAPE (*)(CVI_TENSOR *))
+            dlsym(ctx->cvi_so, "CVI_NN_TensorShape");
+        ctx->cvi_tensor_ptr = (void *(*)(CVI_TENSOR *))
+            dlsym(ctx->cvi_so, "CVI_NN_TensorPtr");
+        ctx->cvi_tensor_qscale = (float (*)(CVI_TENSOR *))
+            dlsym(ctx->cvi_so, "CVI_NN_TensorQuantScale");
         ctx->cvi_ready = (ctx->cvi_register_model && ctx->cvi_get_io_tensors &&
-                          ctx->cvi_forward && ctx->cvi_cleanup_model);
+                          ctx->cvi_forward && ctx->cvi_cleanup_model &&
+                          ctx->cvi_tensor_shape && ctx->cvi_tensor_ptr &&
+                          ctx->cvi_tensor_qscale);
     }
 #endif
 
@@ -331,7 +371,7 @@ bool cs_sg2002_open_model(cs_sg2002_ctx_t *ctx) {
                                         &ctx->cvi_outputs, &ctx->cvi_out_num) == CVI_RC_SUCCESS &&
                 ctx->cvi_in_num > 0 && ctx->cvi_out_num > 0) {
                 ctx->cvi_model_loaded = true;
-                CVI_SHAPE in_sh = CVI_NN_TensorShape(&ctx->cvi_inputs[0]);
+                CVI_SHAPE in_sh = get_cvi_shape(ctx, &ctx->cvi_inputs[0]);
                 fprintf(stderr,
                         "[ChickSight] Loaded .cvimodel via libcviruntime.so (%s): in=%d out=%d shape=[%d,%d,%d,%d] fmt=%d\n",
                         ctx->cfg.model_path, ctx->cvi_in_num, ctx->cvi_out_num,
@@ -567,7 +607,7 @@ bool cs_sg2002_run_inference(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
 #if defined(CHICKSIGHT_HAS_CVIRUNTIME) && CHICKSIGHT_HAS_CVIRUNTIME
     if (ctx->cvi_model_loaded) {
         CVI_TENSOR *in_t = &ctx->cvi_inputs[0];
-        CVI_SHAPE in_sh = CVI_NN_TensorShape(in_t);
+        CVI_SHAPE in_sh = get_cvi_shape(ctx, in_t);
         bool is_nhwc = (in_sh.dim_size == 4 && in_sh.dim[3] == 3);
         int net_h = is_nhwc ? in_sh.dim[1] : (in_sh.dim_size >= 4 ? in_sh.dim[2] : ctx->meta.input_h);
         int net_w = is_nhwc ? in_sh.dim[2] : (in_sh.dim_size >= 4 ? in_sh.dim[3] : ctx->meta.input_w);
@@ -588,12 +628,12 @@ bool cs_sg2002_run_inference(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
 
         cs_letterbox_t lb;
         memset(&lb, 0, sizeof(lb));
-        void *in_ptr = CVI_NN_TensorPtr(in_t);
+        void *in_ptr = get_cvi_ptr(ctx, in_t);
         size_t in_bytes = in_t->mem_size > 0 ? (size_t)in_t->mem_size
                                              : (size_t)net_w * (size_t)net_h * 3 * 4;
         bool prep_ok = cs_yolo_preprocess_image(
             &raw_img, net_w, net_h, is_nhwc, false, in_fmt,
-            CVI_NN_TensorQuantScale(in_t), get_cvi_zero_point(in_t),
+            get_cvi_qscale(ctx, in_t), get_cvi_zero_point(in_t),
             in_ptr, in_bytes, &lb);
         for (int m = 0; m < mapped_cnt; m++) ctx->sys_munmap(mapped[m], mapped_len[m]);
         if (!prep_ok) return false;
@@ -608,12 +648,12 @@ bool cs_sg2002_run_inference(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
         memset(views, 0, sizeof(views));
         for (int i = 0; i < n_out; i++) {
             CVI_TENSOR *ot = &ctx->cvi_outputs[i];
-            CVI_SHAPE osh = CVI_NN_TensorShape(ot);
-            views[i].data = CVI_NN_TensorPtr(ot);
+            CVI_SHAPE osh = get_cvi_shape(ctx, ot);
+            views[i].data = get_cvi_ptr(ctx, ot);
             if (!map_cvi_tensor_fmt(ot->fmt, &views[i].fmt)) views[i].fmt = CS_TENSOR_FP32;
             views[i].dim_count = (int)osh.dim_size;
             for (int d = 0; d < 4 && d < (int)osh.dim_size; d++) views[i].dims[d] = osh.dim[d];
-            views[i].qscale = CVI_NN_TensorQuantScale(ot);
+            views[i].qscale = get_cvi_qscale(ctx, ot);
             views[i].zero_point = get_cvi_zero_point(ot);
         }
 
