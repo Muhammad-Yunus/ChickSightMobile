@@ -20,12 +20,12 @@ on:
         description: "Branch/tag/SHA for sophgo/tdl_sdk headers"
         type: string
         required: false
-        default: "main"
+        default: "master"
       cvi_mpi_ref:
         description: "Branch/tag/SHA for sophgo/cvi_mpi headers"
         type: string
         required: false
-        default: "main"
+        default: "sg200x-dev"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -89,7 +89,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .ci-deps
-          key: sg2002-musl-deps-${{ inputs.tdl_sdk_ref || 'main' }}-${{ inputs.cvi_mpi_ref || 'main' }}-v1
+          key: sg2002-musl-deps-${{ inputs.tdl_sdk_ref || 'master' }}-${{ inputs.cvi_mpi_ref || 'sg200x-dev' }}-v1
 
       - name: Fetch Sophgo host-tools (riscv64-linux-musl-x86_64) & TDL/CVI headers
         run: |
@@ -104,7 +104,7 @@ jobs:
           if [ ! -f ".ci-deps/tdl_sdk/include/c_apis/tdl_sdk.h" ]; then
             rm -rf .ci-deps/tdl_sdk
             git clone --depth=1 --filter=blob:none --sparse \
-              --branch "${{ inputs.tdl_sdk_ref || 'main' }}" \
+              --branch "${{ inputs.tdl_sdk_ref || 'master' }}" \
               https://github.com/sophgo/tdl_sdk.git .ci-deps/tdl_sdk
             git -C .ci-deps/tdl_sdk sparse-checkout set include
           fi
@@ -112,7 +112,7 @@ jobs:
           if [ ! -f ".ci-deps/cvi_mpi/include/cvi_vpss.h" ]; then
             rm -rf .ci-deps/cvi_mpi
             git clone --depth=1 --filter=blob:none --sparse \
-              --branch "${{ inputs.cvi_mpi_ref || 'main' }}" \
+              --branch "${{ inputs.cvi_mpi_ref || 'sg200x-dev' }}" \
               https://github.com/sophgo/cvi_mpi.git .ci-deps/cvi_mpi
             git -C .ci-deps/cvi_mpi sparse-checkout set include
           fi
