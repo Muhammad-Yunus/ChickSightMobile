@@ -146,9 +146,12 @@ int main(int argc, char *argv[]) {
 
     printf("ChickSight C Backend listening on http://%s:%d (ws://%s:%d/ws/live)\n",
            cfg.bind_host, cfg.port, cfg.bind_host, cfg.port);
-    if (cfg.camera_port > 0) {
+    if (cs_http_server_has_camera_ws(server)) {
         printf("Direct reCamera-compatible WS stream listening on ws://%s:%d\n",
                cfg.bind_host, cfg.camera_port);
+    } else if (cfg.camera_port > 0) {
+        printf("Direct camera WS stream on port %d NOT bound (check warning above)\n",
+               cfg.camera_port);
     }
     fflush(stdout);
 

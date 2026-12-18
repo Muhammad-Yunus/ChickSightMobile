@@ -56,7 +56,7 @@ jobs:
 
       - name: Run AddressSanitizer + UndefinedBehaviorSanitizer checks
         run: |
-          SRCS="backend-c/src/cs_common.c backend-c/src/cs_crypto.c backend-c/src/cs_tracker.c backend-c/src/cs_yolo_post.c backend-c/src/cs_store.c backend-c/src/cs_store_detect.c backend-c/src/cs_ws_hub.c backend-c/src/cs_pipeline.c backend-c/src/cs_http_handlers.c backend-c/src/cs_http_server.c backend-c/third_party/cjson/cJSON.c"
+          SRCS="backend-c/src/cs_common.c backend-c/src/cs_crypto.c backend-c/src/cs_tracker.c backend-c/src/cs_yolo_post.c backend-c/src/cs_store.c backend-c/src/cs_store_detect.c backend-c/src/cs_ws_hub.c backend-c/src/cs_pipeline.c backend-c/src/cs_jpeg_sw.c backend-c/src/cs_http_handlers.c backend-c/src/cs_http_server.c backend-c/third_party/cjson/cJSON.c"
           FLAGS="-std=c11 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -fno-omit-frame-pointer -D_POSIX_C_SOURCE=200809L -DCHICKSIGHT_SG2002_TDL=0 -DCHICKSIGHT_USE_LIBCURL=1 -Ibackend-c/include -Ibackend-c/third_party/cjson"
           gcc $FLAGS $SRCS backend-c/tests/test_unit.c -o /tmp/cs_unit_asan -lm -lpthread -lcurl
           gcc $FLAGS $SRCS backend-c/src/main.c -o /tmp/cs_bin_asan -lm -lpthread -lcurl
@@ -65,7 +65,7 @@ jobs:
 
       - name: Run ThreadSanitizer checks
         run: |
-          SRCS="backend-c/src/cs_common.c backend-c/src/cs_crypto.c backend-c/src/cs_tracker.c backend-c/src/cs_yolo_post.c backend-c/src/cs_store.c backend-c/src/cs_store_detect.c backend-c/src/cs_ws_hub.c backend-c/src/cs_pipeline.c backend-c/src/cs_http_handlers.c backend-c/src/cs_http_server.c backend-c/third_party/cjson/cJSON.c"
+          SRCS="backend-c/src/cs_common.c backend-c/src/cs_crypto.c backend-c/src/cs_tracker.c backend-c/src/cs_yolo_post.c backend-c/src/cs_store.c backend-c/src/cs_store_detect.c backend-c/src/cs_ws_hub.c backend-c/src/cs_pipeline.c backend-c/src/cs_jpeg_sw.c backend-c/src/cs_http_handlers.c backend-c/src/cs_http_server.c backend-c/third_party/cjson/cJSON.c"
           FLAGS="-std=c11 -O1 -g -Wall -Wextra -pthread -fsanitize=thread -D_POSIX_C_SOURCE=200809L -DCHICKSIGHT_SG2002_TDL=0 -DCHICKSIGHT_USE_LIBCURL=1 -Ibackend-c/include -Ibackend-c/third_party/cjson"
           gcc $FLAGS $SRCS backend-c/tests/test_unit.c -o /tmp/cs_unit_tsan -lm -lpthread -lcurl
           gcc $FLAGS $SRCS backend-c/src/main.c -o /tmp/cs_bin_tsan -lm -lpthread -lcurl

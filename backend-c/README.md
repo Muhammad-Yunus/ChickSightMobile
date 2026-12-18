@@ -6,7 +6,7 @@ Implementasi backend **100% bahasa C (C11 + POSIX pthreads)** sebagai pengganti/
 
 1. **Thread 1 — `vpss_capture_thread` (`src/cs_pipeline.c` + `src/cs_sg2002_cvi.c`)**:
    - Mengambil frame video dari hardware VPSS SG2002 (`CVI_VPSS_GetChnFrame`) secara independen.
-   - Opsional melakukan encoding preview JPEG (`CVI_VENC_SendFrame`/`GetStream` pada `libvenc.so`, atau fallback `TDL_EncodeFrameRaw`) hanya saat ada klien `:8090` aktif—mendukung *zero-copy* pada `--vpss-chn` atau channel NV21/NV12 terpisah via `--jpeg-vpss-chn <chn>` (bisa dimatikan via `--venc-chn -1`).
+   - Opsional melakukan encoding preview JPEG (`CVI_VENC_SendFrame`/`GetStream` pada `libvenc.so`, `TDL_EncodeFrameRaw`, atau fallback software JPEG Pure-C `src/cs_jpeg_sw.c` bila VENC hardware belum aktif) hanya saat ada klien `:8090` aktif—mendukung *zero-copy* pada `--vpss-chn` atau channel NV21/NV12 terpisah via `--jpeg-vpss-chn <chn>` (bisa dimatikan via `--venc-chn -1`).
    - Memasukkan frame ke antrean ring terbatas 4-slot (*drop-oldest backpressure*) agar capture VPSS tidak pernah macet menunggu TPU, lalu melepas frame VPSS (`CVI_VPSS_ReleaseChnFrame`) dengan aman.
 2. **Thread 2 — `tpu_inference_thread` (`src/cs_pipeline.c` + `src/cs_sg2002_cvi.c` + `src/cs_yolo_post.c`)**:
    - Berjalan pada thread terpisah penuh dari thread VPSS maupun worker HTTP API.
@@ -46,7 +46,7 @@ cd backend-c
 make test
 ```
 
-`make test` menjalankan unit test C (`tests/test_unit.c`: kripto SHA-256/RFC6455, geometri garis & tracker, preprocessing NV21 + dekoder DFL/raw YOLOv11/YOLOv8, konkurensi `cs_ws_hub`, pipeline multi-thread + store persistence, serta parsing `<model>.json`/`--labels`) dan uji kontrak E2E HTTP+WS (`tests/test_e2e_contract.py`).
+`make test` menjalankan unit test C (`tests/test_unit.c`: kripto SHA-256/RFC6455, geometri garis & tracker, preprocessing NV21 + dekoder DFL/raw YOLOv11/YOLOv8, software JPEG encoder, konkurensi `cs_ws_hub`, pipeline multi-thread + store persistence, serta parsing `<model>.json`/`--labels`) dan uji kontrak E2E HTTP+WS (`tests/test_e2e_contract.py`).
 
 ## Build Target SG2002 (RISC-V + CVI Runtime / VPSS)
 

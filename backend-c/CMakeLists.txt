@@ -25,6 +25,7 @@ set(CORE_SOURCES
     src/cs_store_detect.c
     src/cs_ws_hub.c
     src/cs_pipeline.c
+    src/cs_jpeg_sw.c
     src/cs_http_handlers.c
     src/cs_http_server.c
     third_party/cjson/cJSON.c

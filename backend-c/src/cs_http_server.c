@@ -389,9 +389,13 @@ static void *accept_thread_fn(void *arg) {
     return NULL;
 }
 
-static int create_listener(const char *host, int port) {
+static int create_listener(const char *host, int port, int *out_errno) {
+    if (out_errno) *out_errno = 0;
     int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return -1;
+    if (fd < 0) {
+        if (out_errno) *out_errno = errno;
+        return -1;
+    }
     int opt = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
     struct sockaddr_in addr;
@@ -404,6 +408,7 @@ static int create_listener(const char *host, int port) {
         inet_pton(AF_INET, host, &addr.sin_addr);
     }
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(fd, 64) != 0) {
+        if (out_errno) *out_errno = errno;
         close(fd);
         return -1;
     }
@@ -418,15 +423,27 @@ cs_http_server_t *cs_http_server_start(const cs_config_t *cfg, cs_store_t *store
     srv->store = store;
     srv->ws_hub = ws_hub;
     srv->pipeline = pipeline;
-    srv->api_listen_fd = create_listener(cfg->bind_host, cfg->port);
+    srv->cam_listen_fd = -1;
+
+    int bind_err = 0;
+    srv->api_listen_fd = create_listener(cfg->bind_host, cfg->port, &bind_err);
     if (srv->api_listen_fd < 0) {
-        perror("bind API port");
+        fprintf(stderr, "Error: bind API port %d failed (%s)\n", cfg->port, strerror(bind_err));
         free(srv);
         return NULL;
     }
-    srv->cam_listen_fd = cfg->camera_port > 0 ? create_listener(cfg->bind_host, cfg->camera_port) : -1;
-    if (cfg->camera_port > 0 && srv->cam_listen_fd < 0) {
-        fprintf(stderr, "Warning: could not bind camera WS port %d\n", cfg->camera_port);
+
+    if (cfg->camera_port > 0) {
+        for (int attempt = 0; attempt < 5; attempt++) {
+            srv->cam_listen_fd = create_listener(cfg->bind_host, cfg->camera_port, &bind_err);
+            if (srv->cam_listen_fd >= 0) break;
+            if (attempt < 4) cs_sleep_ms(200);
+        }
+        if (srv->cam_listen_fd < 0) {
+            fprintf(stderr,
+                    "Warning: could not bind camera WS port %d (%s) — stop sscma-node/sscma-supervisor first\n",
+                    cfg->camera_port, strerror(bind_err));
+        }
     }
 
     srv->running = true;
@@ -444,6 +461,10 @@ cs_http_server_t *cs_http_server_start(const cs_config_t *cfg, cs_store_t *store
         srv->accept_started = true;
     }
     return srv;
+}
+
+bool cs_http_server_has_camera_ws(const cs_http_server_t *srv) {
+    return srv && srv->cam_listen_fd >= 0;
 }
 
 void cs_http_server_stop(cs_http_server_t *srv) {

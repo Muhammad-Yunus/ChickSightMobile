@@ -7,7 +7,7 @@ CVIRUNTIME_ROOT ?= /opt/cviruntime
 CFLAGS_COMMON = -std=c11 -O2 -Wall -Wextra -pthread -D_POSIX_C_SOURCE=200809L -Iinclude -Ithird_party/cjson
 CORE_SRCS = src/cs_common.c src/cs_crypto.c src/cs_tracker.c src/cs_yolo_post.c \
             src/cs_store.c src/cs_store_detect.c src/cs_ws_hub.c src/cs_pipeline.c \
-            src/cs_http_handlers.c src/cs_http_server.c third_party/cjson/cJSON.c
+            src/cs_jpeg_sw.c src/cs_http_handlers.c src/cs_http_server.c third_party/cjson/cJSON.c
 SG2002_SRCS = $(CORE_SRCS) src/cs_sg2002_cvi.c
 
 .PHONY: all test sg2002-objs sg2002-bin clean

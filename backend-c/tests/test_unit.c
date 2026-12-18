@@ -3,6 +3,7 @@
 #endif
 #include "cs_common.h"
 #include "cs_crypto.h"
+#include "cs_jpeg_sw.h"
 #include "cs_pipeline.h"
 #include "cs_store.h"
 #include "cs_tracker.h"
@@ -384,6 +385,53 @@ static void test_yolo_post_pipeline(void) {
     printf("[PASS] test_yolo_post_pipeline\n");
 }
 
+static void test_sw_jpeg_encoder(void) {
+    /* 1. NV21 32x32 */
+    uint8_t y_plane[32 * 32];
+    uint8_t uv_plane[32 * 16];
+    for (int i = 0; i < 32 * 32; i++) y_plane[i] = (uint8_t)((i * 7) & 0xff);
+    for (int i = 0; i < 32 * 16; i++) uv_plane[i] = (uint8_t)(100 + (i % 50));
+
+    cs_raw_image_t nv21;
+    memset(&nv21, 0, sizeof(nv21));
+    nv21.fmt = CS_PIX_NV21;
+    nv21.width = 32;
+    nv21.height = 32;
+    nv21.planes[0] = y_plane;
+    nv21.planes[1] = uv_plane;
+    nv21.strides[0] = 32;
+    nv21.strides[1] = 32;
+
+    uint8_t *jpg = NULL;
+    size_t jpg_len = 0;
+    assert(cs_jpeg_encode_raw(&nv21, 75, &jpg, &jpg_len));
+    assert(jpg != NULL && jpg_len > 200);
+    assert(jpg[0] == 0xFF && jpg[1] == 0xD8);
+    assert(jpg[jpg_len - 2] == 0xFF && jpg[jpg_len - 1] == 0xD9);
+    free(jpg);
+
+    /* 2. Non-16-aligned RGB888 50x34 */
+    uint8_t rgb[50 * 34 * 3];
+    for (int i = 0; i < 50 * 34 * 3; i++) rgb[i] = (uint8_t)((i * 13) & 0xff);
+    cs_raw_image_t raw_rgb;
+    memset(&raw_rgb, 0, sizeof(raw_rgb));
+    raw_rgb.fmt = CS_PIX_RGB888;
+    raw_rgb.width = 50;
+    raw_rgb.height = 34;
+    raw_rgb.planes[0] = rgb;
+    raw_rgb.strides[0] = 50 * 3;
+
+    jpg = NULL;
+    jpg_len = 0;
+    assert(cs_jpeg_encode_raw(&raw_rgb, 80, &jpg, &jpg_len));
+    assert(jpg != NULL && jpg_len > 250);
+    assert(jpg[0] == 0xFF && jpg[1] == 0xD8);
+    assert(jpg[jpg_len - 2] == 0xFF && jpg[jpg_len - 1] == 0xD9);
+    free(jpg);
+
+    printf("[PASS] test_sw_jpeg_encoder\n");
+}
+
 int main(void) {
     test_crypto_and_rfc6455();
     test_tracker_geometry();
@@ -391,6 +439,7 @@ int main(void) {
     test_store_and_multithread_pipeline();
     test_companion_model_json_labels();
     test_yolo_post_pipeline();
+    test_sw_jpeg_encoder();
     printf("ALL PURE-C UNIT TESTS PASSED!\n");
     return 0;
 }

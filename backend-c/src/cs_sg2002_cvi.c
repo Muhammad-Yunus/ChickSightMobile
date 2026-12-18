@@ -3,6 +3,7 @@
 #if defined(CHICKSIGHT_SG2002_TDL) && CHICKSIGHT_SG2002_TDL
 
 #include "cs_crypto.h"
+#include "cs_jpeg_sw.h"
 
 #include <dlfcn.h>
 #include <math.h>
@@ -16,6 +17,9 @@ struct cs_sg2002_ctx {
     char labels[CS_MAX_CLASS_LABELS][33];
     int labels_count;
 
+    void *preload_sos[24];
+    int preload_count;
+
     void *cvikernel_so;
     void *sys_so;
     void *vpss_so;
@@ -28,6 +32,7 @@ struct cs_sg2002_ctx {
     bool venc_ready;
     bool cvi_ready;
     bool tdl_ready;
+    bool sw_jpeg_logged;
 
     CVI_S32 (*vpss_get_chn_frame)(VPSS_GRP, VPSS_CHN, VIDEO_FRAME_INFO_S *, CVI_S32);
     CVI_S32 (*vpss_release_chn_frame)(VPSS_GRP, VPSS_CHN, const VIDEO_FRAME_INFO_S *);
@@ -80,17 +85,22 @@ struct cs_sg2002_ctx {
 #endif
 };
 
-static void *probe_so(const char *env_var, const char *lib_name, int flags) {
+static void *probe_so(const char *env_var, const char *lib_name, int flags,
+                      char *err_buf, size_t err_cap) {
+    if (err_buf && err_cap > 0) err_buf[0] = '\0';
     if (env_var) {
         const char *ov = getenv(env_var);
         if (ov && ov[0]) {
+            (void)dlerror();
             void *h = dlopen(ov, flags);
             if (h) return h;
+            const char *e = dlerror();
+            if (e && err_buf && err_cap > 0) cs_strlcpy(err_buf, e, err_cap);
         }
     }
     static const char *const dirs[] = {
-        "/opt/chicksight/lib",
         "/userdata/chicksight/lib",
+        "/opt/chicksight/lib",
         "/mnt/system/lib",
         "/mnt/system/usr/lib",
         "/mnt/system/usr/lib/3rd",
@@ -100,10 +110,44 @@ static void *probe_so(const char *env_var, const char *lib_name, int flags) {
     char path[256];
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
         snprintf(path, sizeof(path), "%s/%s", dirs[i], lib_name);
+        (void)dlerror();
         void *h = dlopen(path, flags);
         if (h) return h;
+        const char *e = dlerror();
+        if (e && err_buf && err_cap > 0 && !strstr(e, "No such file")) {
+            cs_strlcpy(err_buf, e, err_cap);
+        }
     }
-    return dlopen(lib_name, flags);
+    (void)dlerror();
+    void *h = dlopen(lib_name, flags);
+    if (!h) {
+        const char *e = dlerror();
+        if (e && err_buf && err_cap > 0 && !err_buf[0]) {
+            cs_strlcpy(err_buf, e, err_cap);
+        }
+    }
+    return h;
+}
+
+static void *resolve_sym(const cs_sg2002_ctx_t *ctx, void *primary, void *secondary, const char *sym) {
+    void *fn = NULL;
+    if (primary) {
+        fn = dlsym(primary, sym);
+        if (fn) return fn;
+    }
+    if (secondary && secondary != primary) {
+        fn = dlsym(secondary, sym);
+        if (fn) return fn;
+    }
+    if (ctx) {
+        for (int i = 0; i < ctx->preload_count; i++) {
+            if (ctx->preload_sos[i]) {
+                fn = dlsym(ctx->preload_sos[i], sym);
+                if (fn) return fn;
+            }
+        }
+    }
+    return NULL;
 }
 
 static bool map_cvi_tensor_fmt(CVI_FMT f, cs_tensor_fmt_t *out) {
@@ -166,45 +210,79 @@ cs_sg2002_ctx_t *cs_sg2002_init(const cs_config_t *cfg,
     }
 
 #if defined(CHICKSIGHT_TDL_DLOPEN) && CHICKSIGHT_TDL_DLOPEN
-    /* Preload foundational SG2002 libs globally so dependent .so resolve cleanly */
-    ctx->cvikernel_so = probe_so("CHICKSIGHT_CVIKERNEL_LIB", "libcvikernel.so", RTLD_NOW | RTLD_GLOBAL);
-    ctx->sys_so = probe_so("CHICKSIGHT_SYS_LIB", "libsys.so", RTLD_NOW | RTLD_GLOBAL);
+    /* Preload foundational SG2002 libs globally in dependency order so MPI .so resolve cleanly */
+    static const char *const preload_libs[] = {
+        "libz.so.1", "libz.so", "libini.so", "libion.so",
+        "libcvikernel.so", "libcvimath.so", "libcvi_sys.so", "libsys.so",
+        "libmisc.so", "libae.so", "libawb.so", "libaf.so",
+        "libisp_algo.so", "libisp.so", "libcvi_bin.so", "libcvi_bin_isp.so",
+        "libvpu.so", "libvi.so", "libvo.so", "libgdc.so"
+    };
+    for (size_t i = 0; i < sizeof(preload_libs) / sizeof(preload_libs[0]) && ctx->preload_count < 24; i++) {
+        void *h = probe_so(NULL, preload_libs[i], RTLD_LAZY | RTLD_GLOBAL, NULL, 0);
+        if (h) ctx->preload_sos[ctx->preload_count++] = h;
+    }
+
+    char dl_err[256];
+    ctx->cvikernel_so = probe_so("CHICKSIGHT_CVIKERNEL_LIB", "libcvikernel.so",
+                                 RTLD_LAZY | RTLD_GLOBAL, dl_err, sizeof(dl_err));
+    ctx->sys_so = probe_so("CHICKSIGHT_SYS_LIB", "libsys.so",
+                           RTLD_LAZY | RTLD_GLOBAL, dl_err, sizeof(dl_err));
     if (!ctx->sys_so) {
-        ctx->sys_so = probe_so("CHICKSIGHT_SYS_LIB", "libcvi_sys.so", RTLD_NOW | RTLD_GLOBAL);
+        ctx->sys_so = probe_so("CHICKSIGHT_SYS_LIB", "libcvi_sys.so",
+                               RTLD_LAZY | RTLD_GLOBAL, dl_err, sizeof(dl_err));
+    }
+    if (!ctx->sys_so && dl_err[0]) {
+        fprintf(stderr, "[ChickSight] dlopen libsys.so diagnostic: %s\n", dl_err);
     }
 
-    ctx->vpss_so = probe_so("CHICKSIGHT_VPSS_LIB", "libvpss.so", RTLD_NOW | RTLD_LOCAL);
-    if (ctx->vpss_so) {
-        ctx->vpss_get_chn_frame = (CVI_S32 (*)(VPSS_GRP, VPSS_CHN, VIDEO_FRAME_INFO_S *, CVI_S32))
-            dlsym(ctx->vpss_so, "CVI_VPSS_GetChnFrame");
-        ctx->vpss_release_chn_frame = (CVI_S32 (*)(VPSS_GRP, VPSS_CHN, const VIDEO_FRAME_INFO_S *))
-            dlsym(ctx->vpss_so, "CVI_VPSS_ReleaseChnFrame");
-        ctx->vpss_ready = (ctx->vpss_get_chn_frame && ctx->vpss_release_chn_frame);
+    ctx->vpss_so = probe_so("CHICKSIGHT_VPSS_LIB", "libvpss.so",
+                            RTLD_LAZY | RTLD_GLOBAL, dl_err, sizeof(dl_err));
+    if (!ctx->vpss_so && dl_err[0]) {
+        fprintf(stderr, "[ChickSight] dlopen libvpss.so failed: %s\n", dl_err);
+    }
+    ctx->vpss_get_chn_frame = (CVI_S32 (*)(VPSS_GRP, VPSS_CHN, VIDEO_FRAME_INFO_S *, CVI_S32))
+        resolve_sym(ctx, ctx->vpss_so, NULL, "CVI_VPSS_GetChnFrame");
+    ctx->vpss_release_chn_frame = (CVI_S32 (*)(VPSS_GRP, VPSS_CHN, const VIDEO_FRAME_INFO_S *))
+        resolve_sym(ctx, ctx->vpss_so, NULL, "CVI_VPSS_ReleaseChnFrame");
+    ctx->vpss_ready = (ctx->vpss_get_chn_frame && ctx->vpss_release_chn_frame);
+    if (ctx->vpss_so && !ctx->vpss_ready) {
+        fprintf(stderr, "[ChickSight] libvpss.so loaded but CVI_VPSS_GetChnFrame/ReleaseChnFrame missing\n");
     }
 
-    void *sys_lookup = ctx->sys_so ? ctx->sys_so : ctx->vpss_so;
-    if (sys_lookup) {
-        ctx->sys_mmap_cache = (void *(*)(CVI_U64, CVI_U32))dlsym(sys_lookup, "CVI_SYS_MmapCache");
-        ctx->sys_mmap = (void *(*)(CVI_U64, CVI_U32))dlsym(sys_lookup, "CVI_SYS_Mmap");
-        ctx->sys_munmap = (CVI_S32 (*)(void *, CVI_U32))dlsym(sys_lookup, "CVI_SYS_Munmap");
-        ctx->sys_ion_invalidate = (CVI_S32 (*)(CVI_U64, void *, CVI_U32))
-            dlsym(sys_lookup, "CVI_SYS_IonInvalidateCache");
-        ctx->sys_ready = ((ctx->sys_mmap_cache || ctx->sys_mmap) && ctx->sys_munmap);
-    }
+    ctx->sys_mmap_cache = (void *(*)(CVI_U64, CVI_U32))
+        resolve_sym(ctx, ctx->sys_so, ctx->vpss_so, "CVI_SYS_MmapCache");
+    ctx->sys_mmap = (void *(*)(CVI_U64, CVI_U32))
+        resolve_sym(ctx, ctx->sys_so, ctx->vpss_so, "CVI_SYS_Mmap");
+    ctx->sys_munmap = (CVI_S32 (*)(void *, CVI_U32))
+        resolve_sym(ctx, ctx->sys_so, ctx->vpss_so, "CVI_SYS_Munmap");
+    ctx->sys_ion_invalidate = (CVI_S32 (*)(CVI_U64, void *, CVI_U32))
+        resolve_sym(ctx, ctx->sys_so, ctx->vpss_so, "CVI_SYS_IonInvalidateCache");
+    ctx->sys_ready = ((ctx->sys_mmap_cache || ctx->sys_mmap) && ctx->sys_munmap);
 
-    ctx->venc_so = probe_so("CHICKSIGHT_VENC_LIB", "libvenc.so", RTLD_NOW | RTLD_LOCAL);
-    if (ctx->venc_so) {
-        ctx->venc_send_frame = (CVI_S32 (*)(VENC_CHN, const VIDEO_FRAME_INFO_S *, CVI_S32))
-            dlsym(ctx->venc_so, "CVI_VENC_SendFrame");
-        ctx->venc_get_stream = (CVI_S32 (*)(VENC_CHN, VENC_STREAM_S *, CVI_S32))
-            dlsym(ctx->venc_so, "CVI_VENC_GetStream");
-        ctx->venc_release_stream = (CVI_S32 (*)(VENC_CHN, VENC_STREAM_S *))
-            dlsym(ctx->venc_so, "CVI_VENC_ReleaseStream");
-        ctx->venc_ready = (ctx->venc_send_frame && ctx->venc_get_stream && ctx->venc_release_stream);
+    ctx->venc_so = probe_so("CHICKSIGHT_VENC_LIB", "libvenc.so",
+                            RTLD_LAZY | RTLD_GLOBAL, dl_err, sizeof(dl_err));
+    if (!ctx->venc_so) {
+        ctx->venc_so = probe_so("CHICKSIGHT_VENC_LIB", "libvpu.so",
+                                RTLD_LAZY | RTLD_GLOBAL, dl_err, sizeof(dl_err));
     }
+    if (!ctx->venc_so && dl_err[0]) {
+        fprintf(stderr, "[ChickSight] dlopen libvenc.so diagnostic: %s\n", dl_err);
+    }
+    ctx->venc_send_frame = (CVI_S32 (*)(VENC_CHN, const VIDEO_FRAME_INFO_S *, CVI_S32))
+        resolve_sym(ctx, ctx->venc_so, NULL, "CVI_VENC_SendFrame");
+    ctx->venc_get_stream = (CVI_S32 (*)(VENC_CHN, VENC_STREAM_S *, CVI_S32))
+        resolve_sym(ctx, ctx->venc_so, NULL, "CVI_VENC_GetStream");
+    ctx->venc_release_stream = (CVI_S32 (*)(VENC_CHN, VENC_STREAM_S *))
+        resolve_sym(ctx, ctx->venc_so, NULL, "CVI_VENC_ReleaseStream");
+    ctx->venc_ready = (ctx->venc_send_frame && ctx->venc_get_stream && ctx->venc_release_stream);
 
 #if defined(CHICKSIGHT_HAS_CVIRUNTIME) && CHICKSIGHT_HAS_CVIRUNTIME
-    ctx->cvi_so = probe_so("CHICKSIGHT_CVIRUNTIME_LIB", "libcviruntime.so", RTLD_NOW | RTLD_LOCAL);
+    ctx->cvi_so = probe_so("CHICKSIGHT_CVIRUNTIME_LIB", "libcviruntime.so",
+                           RTLD_LAZY | RTLD_GLOBAL, dl_err, sizeof(dl_err));
+    if (!ctx->cvi_so && dl_err[0]) {
+        fprintf(stderr, "[ChickSight] dlopen libcviruntime.so failed: %s\n", dl_err);
+    }
     if (ctx->cvi_so) {
         ctx->cvi_register_model = (CVI_RC (*)(const char *, CVI_MODEL_HANDLE *))
             dlsym(ctx->cvi_so, "CVI_NN_RegisterModel");
@@ -228,7 +306,7 @@ cs_sg2002_ctx_t *cs_sg2002_init(const cs_config_t *cfg,
 #endif
 
 #if defined(CHICKSIGHT_HAS_TDL) && CHICKSIGHT_HAS_TDL
-    ctx->tdl_so = probe_so("CHICKSIGHT_TDL_LIB", "libtdl_core.so", RTLD_NOW | RTLD_LOCAL);
+    ctx->tdl_so = probe_so("CHICKSIGHT_TDL_LIB", "libtdl_core.so", RTLD_LAZY | RTLD_GLOBAL, NULL, 0);
     if (ctx->tdl_so) {
         ctx->tdl_create_handle = (TDLHandle (*)(int32_t))dlsym(ctx->tdl_so, "TDL_CreateHandle");
         ctx->tdl_destroy_handle = (int32_t (*)(TDLHandle))dlsym(ctx->tdl_so, "TDL_DestroyHandle");
@@ -316,6 +394,9 @@ void cs_sg2002_destroy(cs_sg2002_ctx_t *ctx) {
     if (ctx->vpss_so) dlclose(ctx->vpss_so);
     if (ctx->sys_so) dlclose(ctx->sys_so);
     if (ctx->cvikernel_so) dlclose(ctx->cvikernel_so);
+    for (int i = ctx->preload_count - 1; i >= 0; i--) {
+        if (ctx->preload_sos[i]) dlclose(ctx->preload_sos[i]);
+    }
 #endif
     free(ctx);
 }
@@ -461,11 +542,15 @@ void cs_sg2002_release_frame(cs_sg2002_ctx_t *ctx, int vpss_grp, int vpss_chn,
     }
 }
 
+static bool map_vframe_planes(cs_sg2002_ctx_t *ctx, const VIDEO_FRAME_S *vf,
+                              cs_raw_image_t *out_img,
+                              void **mapped_ptrs, CVI_U32 *mapped_lens, int *mapped_cnt);
+
 bool cs_sg2002_encode_jpeg_b64(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
                                int vpss_grp, int jpeg_vpss_chn, int vpss_chn,
                                int venc_chn, char **out_b64) {
     if (out_b64) *out_b64 = NULL;
-    if (!ctx || !frame || !out_b64 || venc_chn < 0) return false;
+    if (!ctx || !frame || !out_b64) return false;
 
     VIDEO_FRAME_INFO_S jframe;
     bool grabbed_extra = false;
@@ -480,7 +565,7 @@ bool cs_sg2002_encode_jpeg_b64(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
     }
 
     bool ok = false;
-    if (ctx->venc_ready) {
+    if (venc_chn >= 0 && ctx->venc_ready) {
         if (ctx->venc_send_frame((VENC_CHN)venc_chn, src_vf, 100) == 0) {
             VENC_STREAM_S stream;
             memset(&stream, 0, sizeof(stream));
@@ -519,7 +604,7 @@ bool cs_sg2002_encode_jpeg_b64(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
         }
     }
 #if defined(CHICKSIGHT_HAS_TDL) && CHICKSIGHT_HAS_TDL
-    else if (ctx->tdl_enc_handle && ctx->tdl_encode_frame_raw && ctx->tdl_wrap_frame) {
+    if (!ok && venc_chn >= 0 && ctx->tdl_enc_handle && ctx->tdl_encode_frame_raw && ctx->tdl_wrap_frame) {
         TDLImage img = ctx->tdl_wrap_frame((void *)src_vf, false, false);
         if (img) {
             uint8_t *enc_buf = NULL;
@@ -538,6 +623,31 @@ bool cs_sg2002_encode_jpeg_b64(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
         }
     }
 #endif
+
+    if (!ok) {
+        cs_raw_image_t raw_img;
+        void *mapped[3] = {0};
+        CVI_U32 mapped_len[3] = {0};
+        int mapped_cnt = 0;
+        if (map_vframe_planes(ctx, &src_vf->stVFrame, &raw_img, mapped, mapped_len, &mapped_cnt)) {
+            uint8_t *sw_jpg = NULL;
+            size_t sw_len = 0;
+            if (cs_jpeg_encode_raw(&raw_img, 75, &sw_jpg, &sw_len) && sw_jpg && sw_len > 0) {
+                size_t b64_cap = ((sw_len + 2) / 3) * 4 + 32;
+                *out_b64 = (char *)malloc(b64_cap);
+                if (*out_b64) {
+                    cs_base64_encode(sw_jpg, sw_len, *out_b64, b64_cap);
+                    ok = true;
+                    if (!ctx->sw_jpeg_logged) {
+                        ctx->sw_jpeg_logged = true;
+                        fprintf(stderr, "[ChickSight] Using Pure-C software JPEG preview encoder (%zu bytes)\n", sw_len);
+                    }
+                }
+            }
+            free(sw_jpg);
+        }
+        for (int m = 0; m < mapped_cnt; m++) ctx->sys_munmap(mapped[m], mapped_len[m]);
+    }
 
     if (grabbed_extra) {
         ctx->vpss_release_chn_frame((VPSS_GRP)vpss_grp, (VPSS_CHN)jpeg_vpss_chn, &jframe);

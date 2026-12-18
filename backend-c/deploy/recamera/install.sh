@@ -51,8 +51,8 @@ if [ -x "$INIT_DST" ]; then
     "$INIT_DST" stop >/dev/null 2>&1 || true
 fi
 
-# Nonaktifkan service bawaan reCamera yang memakai port 1880 / 8090 / TPU agar tidak bentrok
-for SVC in S03node-red S91sscma-node S93sscma-supervisor; do
+# Nonaktifkan service bawaan reCamera (hentikan supervisor lebih dulu agar tidak me-restart sscma-node)
+for SVC in S93sscma-supervisor S91sscma-node S03node-red; do
     SVC_PATH="/etc/init.d/${SVC}"
     if [ -e "$SVC_PATH" ]; then
         echo "Menghentikan & mencadangkan service bawaan: ${SVC} -> ${DISABLED_INIT_DIR}/${SVC}"
@@ -61,8 +61,28 @@ for SVC in S03node-red S91sscma-node S93sscma-supervisor; do
     fi
 done
 
+# Pastikan tidak ada proses bawaan tersisa yang masih mengunci port 1880 / 8090 atau kamera
+for PROC_NAME in sscma-supervisor sscma-node node-red; do
+    if command -v killall >/dev/null 2>&1; then
+        killall -TERM "$PROC_NAME" 2>/dev/null || true
+    fi
+done
+sleep 1
+for PROC_NAME in sscma-supervisor sscma-node node-red; do
+    if command -v killall >/dev/null 2>&1; then
+        killall -KILL "$PROC_NAME" 2>/dev/null || true
+    fi
+done
+
 cp "$BIN_SRC" "${INSTALL_ROOT}/bin/chicksight-backend"
 chmod 0755 "${INSTALL_ROOT}/bin/chicksight-backend"
+
+# Bersihkan symlink terisolasi lama agar resolver library menggunakan /mnt/system/* beserta $ORIGIN/3rd asli
+for OLD_LINK in "${INSTALL_ROOT}/lib/"*.so*; do
+    if [ -L "$OLD_LINK" ]; then
+        rm -f "$OLD_LINK"
+    fi
+done
 
 # Salin library .so tambahan bila dibundel dalam paket
 if [ -d "$LIB_SRC_DIR" ]; then
@@ -72,30 +92,6 @@ if [ -d "$LIB_SRC_DIR" ]; then
         fi
     done
 fi
-
-# Buat symlink library SG2002 bawaan reCamera (/mnt/system/...) ke /opt/chicksight/lib/
-for LIB_ENTRY in \
-    "libvpss.so:/mnt/system/usr/lib/libvpss.so:/mnt/system/lib/libvpss.so" \
-    "libsys.so:/mnt/system/usr/lib/libsys.so:/mnt/system/lib/libsys.so" \
-    "libcvi_sys.so:/mnt/system/usr/lib/libcvi_sys.so:/mnt/system/lib/libcvi_sys.so" \
-    "libvenc.so:/mnt/system/usr/lib/libvenc.so:/mnt/system/lib/libvenc.so" \
-    "libcvikernel.so:/mnt/system/lib/libcvikernel.so:/mnt/system/usr/lib/libcvikernel.so" \
-    "libcviruntime.so:/mnt/system/lib/libcviruntime.so:/mnt/system/usr/lib/libcviruntime.so" \
-    "libtdl_core.so:/mnt/system/usr/lib/libtdl_core.so:/mnt/system/lib/libtdl_core.so"
-do
-    LIB_NAME=${LIB_ENTRY%%:*}
-    REST=${LIB_ENTRY#*:}
-    CAND1=${REST%%:*}
-    CAND2=${REST#*:}
-    DST_SO="${INSTALL_ROOT}/lib/${LIB_NAME}"
-    if [ ! -e "$DST_SO" ]; then
-        if [ -e "$CAND1" ]; then
-            ln -sf "$CAND1" "$DST_SO"
-        elif [ -e "$CAND2" ]; then
-            ln -sf "$CAND2" "$DST_SO"
-        fi
-    fi
-done
 
 rewrite_legacy_paths() {
     TARGET_CONF="$1"
@@ -135,6 +131,11 @@ if command -v wget >/dev/null 2>&1; then
 elif command -v curl >/dev/null 2>&1; then
     curl -s http://127.0.0.1:1880/api/health || true
     echo ""
+fi
+
+echo "Memeriksa port listening (1880 & 8090)..."
+if command -v netstat >/dev/null 2>&1; then
+    netstat -tln 2>/dev/null | grep -E ':1880|:8090' || true
 fi
 
 echo "Instalasi selesai!"

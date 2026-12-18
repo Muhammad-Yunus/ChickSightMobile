@@ -9,7 +9,7 @@ Backend Pure-C ini menjalankan inferensi `.cvimodel` (YOLOv11 / YOLOv8) secara l
 - `chicksight-backend` — Binary ELF 64-bit RISC-V (`musl`) dengan dukungan `CVI Runtime` + `CVI VPSS` (+ fallback opsional `libtdl_core.so` bila tersedia).
 - `init.d/S92chicksight` — Init script SysVinit/BusyBox untuk auto-start saat boot serta kontrol `start|stop|restart|status`.
 - `chicksight.conf` — File konfigurasi port, path `.cvimodel` (`/userdata/Models/model.cvimodel`), database (`/userdata/chicksight/chicksight-db.json`), channel VPSS/VENC, dan library path.
-- `install.sh` — Script instalasi otomatis (remount `/` bila *read-only*, menyalin binary & init script, membuat symlink library `/mnt/system/...` ke `/opt/chicksight/lib/`, memigrasikan config lama dari `/mnt/data/chicksight` ke `/userdata/chicksight`, serta menghentikan & mencadangkan `S03node-red`, `S91sscma-node`, dan `S93sscma-supervisor`).
+- `install.sh` — Script instalasi otomatis (remount `/` bila *read-only*, menyalin binary & init script, membersihkan symlink lama di `/opt/chicksight/lib/` agar library `/mnt/system/...` resolve langsung beserta `$ORIGIN/3rd`, memigrasikan config lama dari `/mnt/data/chicksight` ke `/userdata/chicksight`, serta menghentikan & mencadangkan `S93sscma-supervisor`, `S91sscma-node`, dan `S03node-red`).
 - `uninstall.sh` — Script rollback untuk menghapus service ChickSight dan memulihkan service bawaan reCamera (data di `/userdata/chicksight` tetap aman).
 - `SHA256SUMS.txt` — Checksum integritas file paket.
 
@@ -42,12 +42,12 @@ sh install.sh
 
 Yang dilakukan `install.sh`:
 1. Memastikan init script `init.d/S92chicksight` valid & tidak kosong, serta melakukan `mount -o remount,rw /` otomatis jika rootfs `/` berstatus *read-only*.
-2. Menyalin binary ke `/opt/chicksight/bin/chicksight-backend`.
-3. Membuat direktori data persistensi pada partisi *read-write* `/userdata/chicksight/`.
-4. Menautkan (*symlink*) library bawaan reCamera (`libvpss.so`, `libcviruntime.so`, `libcvikernel.so`, `libsys.so`, `libvenc.so`) ke `/opt/chicksight/lib/`.
-5. Membuat `/opt/chicksight/chicksight.conf` dengan default `/userdata/Models/model.cvimodel` & `CHICKSIGHT_MODEL_TYPE="yolov11"` (konfigurasi lama tetap dipertahankan & path `/mnt/data/chicksight` dimigrasikan otomatis).
-6. Menghentikan & memindahkan sementara `/etc/init.d/S03node-red`, `S91sscma-node`, dan `S93sscma-supervisor` ke `/etc/init.d/disabled/` agar port `1880`, `8090`, dan TPU SG2002 tidak saling mengunci.
-7. Memasang `/etc/init.d/S92chicksight`, menjalankan layanan, lalu memeriksa `http://127.0.0.1:1880/api/health`.
+2. Menghentikan & memindahkan sementara `/etc/init.d/S93sscma-supervisor`, `S91sscma-node`, dan `S03node-red` ke `/etc/init.d/disabled/` lalu memastikan prosesnya berhenti bersih agar port `1880`, `8090`, dan kamera tidak saling mengunci.
+3. Menyalin binary ke `/opt/chicksight/bin/chicksight-backend`.
+4. Membuat direktori data persistensi pada partisi *read-write* `/userdata/chicksight/`.
+5. Membersihkan symlink terisolasi lama di `/opt/chicksight/lib/` sehingga binary memuat langsung library bawaan reCamera (`/mnt/system/lib`, `/mnt/system/usr/lib`, `/mnt/system/usr/lib/3rd`).
+6. Membuat `/opt/chicksight/chicksight.conf` dengan default `/userdata/Models/model.cvimodel` & `CHICKSIGHT_MODEL_TYPE="yolov11"` (konfigurasi lama tetap dipertahankan & path `/mnt/data/chicksight` dimigrasikan otomatis).
+7. Memasang `/etc/init.d/S92chicksight`, menjalankan layanan, lalu memeriksa `http://127.0.0.1:1880/api/health` dan port `1880`/`8090`.
 
 ---
 
