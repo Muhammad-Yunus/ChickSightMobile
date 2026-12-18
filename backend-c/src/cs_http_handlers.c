@@ -72,40 +72,167 @@ static void send_json_str(int fd, int status, const char *json) {
     cs_send_http_response(fd, status, "application/json; charset=utf-8", NULL, body, strlen(body));
 }
 
-static bool probe_tcp_port(const char *ip, int port, int timeout_ms) {
+static int connect_nonblock(const char *ip, int port, int timeout_ms) {
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
     char port_str[16];
     snprintf(port_str, sizeof(port_str), "%d", port);
-    if (getaddrinfo(ip, port_str, &hints, &res) != 0 || !res) return false;
+    if (getaddrinfo(ip, port_str, &hints, &res) != 0 || !res) return -1;
 
     int sock = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-    if (sock < 0) { freeaddrinfo(res); return false; }
+    if (sock < 0) { freeaddrinfo(res); return -1; }
 
     int flags = fcntl(sock, F_GETFL, 0);
-    fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+    if (flags >= 0) (void)fcntl(sock, F_SETFL, flags | O_NONBLOCK);
     int r = connect(sock, res->ai_addr, res->ai_addrlen);
     freeaddrinfo(res);
 
-    bool ok = false;
-    if (r == 0) {
-        ok = true;
-    } else if (errno == EINPROGRESS) {
-        struct pollfd pfd;
-        pfd.fd = sock;
-        pfd.events = POLLOUT;
+    if (r == 0) return sock;
+    if (errno == EINPROGRESS) {
+        struct pollfd pfd = { .fd = sock, .events = POLLOUT };
         if (poll(&pfd, 1, timeout_ms) > 0) {
             int err = 0;
             socklen_t elen = sizeof(err);
             if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &err, &elen) == 0 && err == 0) {
-                ok = true;
+                return sock;
             }
         }
     }
     close(sock);
+    return -1;
+}
+
+static bool send_all_nonblock(int sock, const char *buf, size_t len, int timeout_ms) {
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = send(sock, buf + off, len - off, MSG_NOSIGNAL);
+        if (n > 0) {
+            off += (size_t)n;
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            struct pollfd pfd = { .fd = sock, .events = POLLOUT };
+            if (poll(&pfd, 1, timeout_ms) > 0 && (pfd.revents & POLLOUT)) continue;
+        }
+        return false;
+    }
+    return true;
+}
+
+bool cs_probe_ws_handshake(const char *host, int port, const char *path, int timeout_ms,
+                           bool allow_ws_auth_401, int *out_status) {
+    if (out_status) *out_status = 0;
+    if (!host || !host[0] || port <= 0 || port > 65535) return false;
+    if (timeout_ms <= 0) timeout_ms = 250;
+    const char *ws_path = (path && path[0]) ? path : "/";
+
+    int sock = connect_nonblock(host, port, timeout_ms);
+    if (sock < 0) return false;
+
+    char req_buf[512];
+    int req_len = snprintf(req_buf, sizeof(req_buf),
+        "GET %s HTTP/1.1\r\n"
+        "Host: %s:%d\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        "Sec-WebSocket-Version: 13\r\n\r\n",
+        ws_path, host, port);
+    if (req_len <= 0 || (size_t)req_len >= sizeof(req_buf) ||
+        !send_all_nonblock(sock, req_buf, (size_t)req_len, timeout_ms)) {
+        close(sock);
+        return false;
+    }
+
+    char resp_buf[1024];
+    size_t used = 0;
+    int status = 0;
+    while (used + 1 < sizeof(resp_buf)) {
+        struct pollfd rpfd = { .fd = sock, .events = POLLIN };
+        int pr = poll(&rpfd, 1, timeout_ms);
+        if (pr <= 0 || !(rpfd.revents & (POLLIN | POLLHUP | POLLERR))) break;
+        ssize_t n = recv(sock, resp_buf + used, sizeof(resp_buf) - 1 - used, 0);
+        if (n < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+            break;
+        }
+        if (n == 0) break;
+        used += (size_t)n;
+        resp_buf[used] = '\0';
+        if (strstr(resp_buf, "\r\n\r\n") != NULL) break;
+    }
+
+    if (used > 0) {
+        (void)sscanf(resp_buf, "HTTP/%*d.%*d %d", &status);
+    }
+    if (out_status) *out_status = status;
+
+    bool ok = false;
+    if (status == 101) {
+        ok = true;
+        static const unsigned char ws_close[6] = {0x88, 0x80, 0x00, 0x00, 0x00, 0x00};
+        (void)send(sock, ws_close, sizeof(ws_close), MSG_NOSIGNAL);
+    } else if (allow_ws_auth_401 && status == 401 && strstr(resp_buf, "Token WebSocket") != NULL) {
+        ok = true;
+    }
+    close(sock);
     return ok;
+}
+
+bool cs_probe_http_get(const char *host, int port, const char *path, int timeout_ms,
+                       int *out_status, char *out_body, size_t out_cap) {
+    if (out_status) *out_status = 0;
+    if (out_body && out_cap > 0) out_body[0] = '\0';
+    if (!host || !host[0] || port <= 0 || port > 65535) return false;
+    if (timeout_ms <= 0) timeout_ms = 250;
+    const char *req_path = (path && path[0]) ? path : "/";
+
+    int sock = connect_nonblock(host, port, timeout_ms);
+    if (sock < 0) return false;
+
+    char req_buf[512];
+    int req_len = snprintf(req_buf, sizeof(req_buf),
+        "GET %s HTTP/1.1\r\n"
+        "Host: %s:%d\r\n"
+        "Connection: close\r\n\r\n",
+        req_path, host, port);
+    if (req_len <= 0 || (size_t)req_len >= sizeof(req_buf) ||
+        !send_all_nonblock(sock, req_buf, (size_t)req_len, timeout_ms)) {
+        close(sock);
+        return false;
+    }
+
+    char raw[16384];
+    size_t used = 0;
+    while (used + 1 < sizeof(raw)) {
+        struct pollfd rpfd = { .fd = sock, .events = POLLIN };
+        int pr = poll(&rpfd, 1, timeout_ms);
+        if (pr <= 0) break;
+        ssize_t n = recv(sock, raw + used, sizeof(raw) - 1 - used, 0);
+        if (n < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+            break;
+        }
+        if (n == 0) break;
+        used += (size_t)n;
+    }
+    raw[used] = '\0';
+    close(sock);
+
+    int status = 0;
+    if (used > 0) {
+        (void)sscanf(raw, "HTTP/%*d.%*d %d", &status);
+    }
+    if (out_status) *out_status = status;
+
+    const char *hdr_end = strstr(raw, "\r\n\r\n");
+    if (hdr_end && out_body && out_cap > 0) {
+        cs_strlcpy(out_body, hdr_end + 4, out_cap);
+    }
+    return status == 200;
 }
 
 #if defined(CHICKSIGHT_USE_LIBCURL) && CHICKSIGHT_USE_LIBCURL
@@ -116,12 +243,15 @@ typedef struct {
 } curl_buf_t;
 
 static size_t curl_write_cb(void *ptr, size_t size, size_t nmemb, void *userdata) {
+    if (size > 0 && nmemb > SIZE_MAX / size) return 0;
     size_t add = size * nmemb;
+    if (add > 4 * 1024 * 1024) return 0;
     curl_buf_t *b = (curl_buf_t *)userdata;
+    if (b->len + add + 1 > 4 * 1024 * 1024) return 0;
     if (b->len + add + 1 > b->cap) {
         size_t ncap = (b->cap == 0 ? 4096 : b->cap * 2);
         while (ncap < b->len + add + 1) ncap *= 2;
-        if (ncap > 4 * 1024 * 1024) return 0;
+        if (ncap > 4 * 1024 * 1024) ncap = 4 * 1024 * 1024;
         char *nb = (char *)realloc(b->data, ncap);
         if (!nb) return 0;
         b->data = nb;
@@ -176,11 +306,19 @@ static void handle_ai_analyze(int fd, const cs_config_t *cfg, cs_store_t *store,
     free(summary_json);
 
     cJSON *gem_req = cJSON_CreateObject();
-    cJSON *contents = cJSON_AddArrayToObject(gem_req, "contents");
+    cJSON *contents = gem_req ? cJSON_AddArrayToObject(gem_req, "contents") : NULL;
     cJSON *msg_obj = cJSON_CreateObject();
-    cJSON_AddStringToObject(msg_obj, "role", "user");
-    cJSON *parts = cJSON_AddArrayToObject(msg_obj, "parts");
+    cJSON *parts = msg_obj ? cJSON_AddArrayToObject(msg_obj, "parts") : NULL;
     cJSON *p_text = cJSON_CreateObject();
+    if (!gem_req || !contents || !msg_obj || !parts || !p_text) {
+        free(prompt_text);
+        cJSON_Delete(p_text);
+        cJSON_Delete(msg_obj);
+        cJSON_Delete(gem_req);
+        send_json_str(fd, 500, "{\"error\":\"Memori tidak mencukupi untuk payload AI\"}");
+        return;
+    }
+    cJSON_AddStringToObject(msg_obj, "role", "user");
     cJSON_AddStringToObject(p_text, "text", prompt_text);
     cJSON_AddItemToArray(parts, p_text);
     free(prompt_text);
@@ -190,10 +328,14 @@ static void handle_ai_analyze(int fd, const cs_config_t *cfg, cs_store_t *store,
         const char *raw_b64 = jfb->valuestring + 23;
         if (strlen(raw_b64) < 4000000) {
             cJSON *p_img = cJSON_CreateObject();
-            cJSON *inline_data = cJSON_AddObjectToObject(p_img, "inlineData");
-            cJSON_AddStringToObject(inline_data, "mimeType", "image/jpeg");
-            cJSON_AddStringToObject(inline_data, "data", raw_b64);
-            cJSON_AddItemToArray(parts, p_img);
+            cJSON *inline_data = p_img ? cJSON_AddObjectToObject(p_img, "inlineData") : NULL;
+            if (inline_data) {
+                cJSON_AddStringToObject(inline_data, "mimeType", "image/jpeg");
+                cJSON_AddStringToObject(inline_data, "data", raw_b64);
+                cJSON_AddItemToArray(parts, p_img);
+            } else {
+                cJSON_Delete(p_img);
+            }
         }
     }
     cJSON_AddItemToArray(contents, msg_obj);
@@ -208,6 +350,7 @@ static void handle_ai_analyze(int fd, const cs_config_t *cfg, cs_store_t *store,
     CURL *curl = curl_easy_init();
     if (!curl) {
         free(gem_payload);
+        CS_LOGE("AI", "curl_easy_init() failed");
         send_json_str(fd, 502, "{\"error\":\"Gagal menginisialisasi HTTP client Gemini\"}");
         return;
     }
@@ -232,6 +375,7 @@ static void handle_ai_analyze(int fd, const cs_config_t *cfg, cs_store_t *store,
     free(gem_payload);
 
     if (cres != CURLE_OK || !resp_buf.data) {
+        CS_LOGE("AI", "Gemini API request failed: %s", curl_easy_strerror(cres));
         free(resp_buf.data);
         send_json_str(fd, 502, "{\"error\":\"Gagal menghubungi layanan AI Gemini\"}");
         return;
@@ -251,20 +395,31 @@ static void handle_ai_analyze(int fd, const cs_config_t *cfg, cs_store_t *store,
     }
     if (answer && answer[0]) {
         cJSON *ok_out = cJSON_CreateObject();
-        cJSON_AddStringToObject(ok_out, "analysis", answer);
-        char *out_str = cJSON_PrintUnformatted(ok_out);
-        cJSON_Delete(ok_out);
-        send_json_str(fd, 200, out_str);
-        free(out_str);
+        if (ok_out) {
+            cJSON_AddStringToObject(ok_out, "analysis", answer);
+            char *out_str = cJSON_PrintUnformatted(ok_out);
+            cJSON_Delete(ok_out);
+            send_json_str(fd, 200, out_str ? out_str : "{\"error\":\"Memori tidak cukup\"}");
+            free(out_str);
+            CS_LOGI("AI", "Gemini analysis completed (%zu bytes)", strlen(answer));
+        } else {
+            send_json_str(fd, 500, "{\"error\":\"Memori tidak cukup\"}");
+        }
     } else {
         cJSON *gerr = gres ? cJSON_GetObjectItemCaseSensitive(gres, "error") : NULL;
         cJSON *gms = gerr ? cJSON_GetObjectItemCaseSensitive(gerr, "message") : NULL;
+        CS_LOGW("AI", "Gemini API returned error: %s",
+                cJSON_IsString(gms) ? gms->valuestring : "unknown");
         cJSON *err_out = cJSON_CreateObject();
-        cJSON_AddStringToObject(err_out, "error", cJSON_IsString(gms) ? gms->valuestring : "Gagal menjalankan analisis AI");
-        char *es = cJSON_PrintUnformatted(err_out);
-        cJSON_Delete(err_out);
-        send_json_str(fd, 502, es);
-        free(es);
+        if (err_out) {
+            cJSON_AddStringToObject(err_out, "error", cJSON_IsString(gms) ? gms->valuestring : "Gagal menjalankan analisis AI");
+            char *es = cJSON_PrintUnformatted(err_out);
+            cJSON_Delete(err_out);
+            send_json_str(fd, 502, es ? es : "{\"error\":\"Gagal menjalankan analisis AI\"}");
+            free(es);
+        } else {
+            send_json_str(fd, 502, "{\"error\":\"Gagal menjalankan analisis AI\"}");
+        }
     }
     cJSON_Delete(gres);
 #else
@@ -288,7 +443,8 @@ static bool parse_batch_id_path(const char *path, int *out_id) {
 
 void cs_handle_http_api_request(int fd, const cs_config_t *cfg, cs_store_t *store,
                                 cs_ws_hub_t *ws_hub, cs_pipeline_t *pipeline,
-                                const cs_http_req_t *req) {
+                                bool camera_ws_listening, const cs_http_req_t *req) {
+    if (!req || !cfg || !store) return;
     if (strcmp(req->method, "OPTIONS") == 0) {
         cs_send_http_response(fd, 204, "text/plain; charset=utf-8", NULL, "", 0);
         return;
@@ -297,7 +453,14 @@ void cs_handle_http_api_request(int fd, const cs_config_t *cfg, cs_store_t *stor
     if (strcmp(req->method, "GET") == 0 && strcmp(req->path, "/api/health") == 0) {
         cs_pipeline_stats_t ps;
         cs_pipeline_get_stats(pipeline, &ps);
+        int live_clients = cs_ws_hub_client_count(ws_hub, 0);
+        int cam_clients = cs_ws_hub_client_count(ws_hub, 1);
+        bool stream_ready = ps.vpss_running && ps.tpu_running && ps.captured_frames > 0;
         cJSON *o = cJSON_CreateObject();
+        if (!o) {
+            send_json_str(fd, 500, "{\"error\":\"Memori tidak cukup\"}");
+            return;
+        }
         cJSON_AddBoolToObject(o, "ok", true);
         cJSON_AddStringToObject(o, "backend", "nodered"); /* Preserved for ChickSight Mobile compatibility */
         cJSON_AddStringToObject(o, "engine", "chicksight-c-sg2002");
@@ -305,20 +468,40 @@ void cs_handle_http_api_request(int fd, const cs_config_t *cfg, cs_store_t *stor
         cJSON_AddStringToObject(o, "dbPath", cs_store_db_path(store));
         cJSON_AddBoolToObject(o, "memoryOnly", cs_store_is_memory_only(store));
         cJSON *tpu = cJSON_AddObjectToObject(o, "tpu");
-        cJSON_AddBoolToObject(tpu, "sg2002Tdl", ps.sg2002_tdl_compiled);
-        cJSON_AddBoolToObject(tpu, "modelLoaded", ps.model_loaded);
-        cJSON_AddStringToObject(tpu, "modelPath", cfg->model_path);
-        cJSON_AddNumberToObject(tpu, "fps", ps.last_fps);
-        cJSON_AddNumberToObject(tpu, "inferenceMs", ps.last_inference_ms);
+        if (tpu) {
+            cJSON_AddBoolToObject(tpu, "sg2002Tdl", ps.sg2002_tdl_compiled);
+            cJSON_AddBoolToObject(tpu, "modelLoaded", ps.model_loaded);
+            cJSON_AddStringToObject(tpu, "modelPath", cfg->model_path);
+            cJSON_AddNumberToObject(tpu, "fps", ps.last_fps);
+            cJSON_AddNumberToObject(tpu, "inferenceMs", ps.last_inference_ms);
+        }
         cJSON *thr = cJSON_AddObjectToObject(o, "threads");
-        cJSON_AddBoolToObject(thr, "vpssRunning", ps.vpss_running);
-        cJSON_AddBoolToObject(thr, "tpuRunning", ps.tpu_running);
-        cJSON_AddNumberToObject(thr, "capturedFrames", (double)ps.captured_frames);
-        cJSON_AddNumberToObject(thr, "inferredFrames", (double)ps.inferred_frames);
-        cJSON_AddNumberToObject(thr, "droppedFrames", (double)ps.dropped_frames);
+        if (thr) {
+            cJSON_AddBoolToObject(thr, "vpssRunning", ps.vpss_running);
+            cJSON_AddBoolToObject(thr, "tpuRunning", ps.tpu_running);
+            cJSON_AddNumberToObject(thr, "capturedFrames", (double)ps.captured_frames);
+            cJSON_AddNumberToObject(thr, "inferredFrames", (double)ps.inferred_frames);
+            cJSON_AddNumberToObject(thr, "droppedFrames", (double)ps.dropped_frames);
+        }
+        cJSON *ports = cJSON_AddObjectToObject(o, "ports");
+        if (ports) {
+            cJSON_AddNumberToObject(ports, "apiPort", cfg->port);
+            cJSON_AddBoolToObject(ports, "apiListening", true);
+            cJSON_AddNumberToObject(ports, "cameraWsPort", cfg->camera_port);
+            cJSON_AddBoolToObject(ports, "cameraWsListening", camera_ws_listening);
+        }
+        cJSON *wsj = cJSON_AddObjectToObject(o, "websocket");
+        if (wsj) {
+            cJSON_AddStringToObject(wsj, "liveWsPath", "/ws/live");
+            cJSON_AddBoolToObject(wsj, "liveWsReady", true);
+            cJSON_AddBoolToObject(wsj, "cameraWsReady", camera_ws_listening);
+            cJSON_AddNumberToObject(wsj, "liveClients", live_clients);
+            cJSON_AddNumberToObject(wsj, "cameraClients", cam_clients);
+        }
+        cJSON_AddBoolToObject(o, "streamReady", stream_ready);
         char *s = cJSON_PrintUnformatted(o);
         cJSON_Delete(o);
-        send_json_str(fd, 200, s);
+        send_json_str(fd, 200, s ? s : "{\"ok\":true}");
         free(s);
         return;
     }
@@ -328,16 +511,38 @@ void cs_handle_http_api_request(int fd, const cs_config_t *cfg, cs_store_t *stor
         int ucnt = 0;
         cs_store_auth_status(store, &has_users, &ucnt);
         cJSON *o = cJSON_CreateObject();
+        if (!o) {
+            send_json_str(fd, 500, "{\"error\":\"Memori tidak cukup\"}");
+            return;
+        }
         cJSON_AddBoolToObject(o, "hasUsers", has_users);
         cJSON_AddNumberToObject(o, "userCount", ucnt);
         char *s = cJSON_PrintUnformatted(o);
         cJSON_Delete(o);
-        send_json_str(fd, 200, s);
+        send_json_str(fd, 200, s ? s : "{\"hasUsers\":false,\"userCount\":0}");
         free(s);
         return;
     }
 
-    cJSON *body = (req->body && req->body_len > 0) ? cJSON_Parse(req->body) : NULL;
+    cJSON *body = NULL;
+    if (req->body && req->body_len > 0) {
+        bool has_non_ws = false;
+        for (size_t i = 0; i < req->body_len; i++) {
+            if (!isspace((unsigned char)req->body[i])) {
+                has_non_ws = true;
+                break;
+            }
+        }
+        if (has_non_ws) {
+            body = cJSON_Parse(req->body);
+            if (!body) {
+                CS_LOGW("HTTP", "Rejected invalid JSON body on %s %s (%zu bytes)",
+                        req->method, req->path, req->body_len);
+                send_json_str(fd, 400, "{\"error\":\"Format JSON tidak valid\"}");
+                return;
+            }
+        }
+    }
     char *out = NULL, *err = NULL;
 
     if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/auth/register") == 0) {
@@ -367,14 +572,19 @@ void cs_handle_http_api_request(int fd, const cs_config_t *cfg, cs_store_t *stor
             send_json_str(fd, 401, "{\"error\":\"Sesi berakhir\"}");
         } else {
             cJSON *o = cJSON_CreateObject();
-            cJSON *u = cJSON_AddObjectToObject(o, "user");
-            cJSON_AddNumberToObject(u, "id", ui.id);
-            cJSON_AddStringToObject(u, "email", ui.email);
-            cJSON_AddStringToObject(u, "name", ui.name);
-            cJSON_AddStringToObject(u, "role", ui.role);
-            out = cJSON_PrintUnformatted(o);
-            cJSON_Delete(o);
-            send_json_str(fd, 200, out);
+            cJSON *u = o ? cJSON_AddObjectToObject(o, "user") : NULL;
+            if (!o || !u) {
+                cJSON_Delete(o);
+                send_json_str(fd, 500, "{\"error\":\"Memori tidak cukup\"}");
+            } else {
+                cJSON_AddNumberToObject(u, "id", ui.id);
+                cJSON_AddStringToObject(u, "email", ui.email);
+                cJSON_AddStringToObject(u, "name", ui.name);
+                cJSON_AddStringToObject(u, "role", ui.role);
+                out = cJSON_PrintUnformatted(o);
+                cJSON_Delete(o);
+                send_json_str(fd, out ? 200 : 500, out ? out : "{\"error\":\"Memori tidak cukup\"}");
+            }
         }
     } else if (strcmp(req->method, "GET") == 0 && strcmp(req->path, "/api/camera") == 0) {
         int rc = cs_store_get_camera(store, req->auth_token, &out);
@@ -406,39 +616,47 @@ void cs_handle_http_api_request(int fd, const cs_config_t *cfg, cs_store_t *stor
             const char *cands[2] = {"192.168.42.1", req_host};
             int nc = strcmp(req_host, "192.168.42.1") == 0 ? 1 : 2;
             cJSON *devices = cJSON_CreateArray();
-            for (int i = 0; i < nc; i++) {
-                int cam_p = cfg->camera_port > 0 ? cfg->camera_port : 8090;
-                if (probe_tcp_port(cands[i], cam_p, 250)) {
-                    cJSON *dev = cJSON_CreateObject();
-                    char did[96], name[128], ws[160], note[192];
-                    snprintf(did, sizeof(did), "cam_%s", cands[i]);
-                    for (char *p = did; *p; p++) if (*p == '.') *p = '_';
-                    if (i == 0) {
-                        cs_strlcpy(name, "Kamera Prosotan (Hotspot Kamera)", sizeof(name));
-                        cs_strlcpy(note, "Terhubung langsung ke Hotspot Kamera (AP)", sizeof(note));
-                    } else {
-                        snprintf(name, sizeof(name), "Kamera Prosotan (%s)", cands[i]);
-                        snprintf(note, sizeof(note), "Kamera terdeteksi satu jaringan (%s)", cands[i]);
-                    }
-                    snprintf(ws, sizeof(ws), "ws://%s:%d", cands[i], cam_p);
-                    cJSON_AddStringToObject(dev, "deviceId", did);
-                    cJSON_AddStringToObject(dev, "ip", cands[i]);
-                    cJSON_AddStringToObject(dev, "name", name);
-                    cJSON_AddStringToObject(dev, "mode", i == 0 ? "ap" : "lan");
-                    cJSON_AddStringToObject(dev, "wsUrl", ws);
-                    cJSON_AddStringToObject(dev, "mjpegUrl", "");
-                    cJSON *ports = cJSON_AddArrayToObject(dev, "openPorts");
-                    cJSON_AddItemToArray(ports, cJSON_CreateNumber(cam_p));
-                    cJSON_AddStringToObject(dev, "signalNote", note);
-                    cJSON_AddItemToArray(devices, dev);
-                }
-            }
-            cs_store_save_scan_cache(store, req->auth_token, devices);
             cJSON *resp = cJSON_CreateObject();
-            cJSON_AddItemToObject(resp, "devices", devices);
-            out = cJSON_PrintUnformatted(resp);
-            cJSON_Delete(resp);
-            send_json_str(fd, 200, out);
+            if (!devices || !resp) {
+                cJSON_Delete(devices);
+                cJSON_Delete(resp);
+                send_json_str(fd, 500, "{\"error\":\"Memori tidak cukup\"}");
+            } else {
+                for (int i = 0; i < nc; i++) {
+                    int cam_p = cfg->camera_port > 0 ? cfg->camera_port : 8090;
+                    if (cs_probe_ws_handshake(cands[i], cam_p, "/", 250, false, NULL)) {
+                        cJSON *dev = cJSON_CreateObject();
+                        if (!dev) continue;
+                        char did[96], name[128], ws[160], note[192];
+                        snprintf(did, sizeof(did), "cam_%s", cands[i]);
+                        for (char *p = did; *p; p++) if (*p == '.') *p = '_';
+                        if (i == 0) {
+                            cs_strlcpy(name, "Kamera Prosotan (Hotspot Kamera)", sizeof(name));
+                            cs_strlcpy(note, "Terhubung langsung ke Hotspot Kamera (AP)", sizeof(note));
+                        } else {
+                            snprintf(name, sizeof(name), "Kamera Prosotan (%s)", cands[i]);
+                            snprintf(note, sizeof(note), "Kamera terdeteksi satu jaringan (%s)", cands[i]);
+                        }
+                        snprintf(ws, sizeof(ws), "ws://%s:%d", cands[i], cam_p);
+                        cJSON_AddStringToObject(dev, "deviceId", did);
+                        cJSON_AddStringToObject(dev, "ip", cands[i]);
+                        cJSON_AddStringToObject(dev, "name", name);
+                        cJSON_AddStringToObject(dev, "mode", i == 0 ? "ap" : "lan");
+                        cJSON_AddStringToObject(dev, "wsUrl", ws);
+                        cJSON_AddStringToObject(dev, "mjpegUrl", "");
+                        cJSON *ports = cJSON_AddArrayToObject(dev, "openPorts");
+                        if (ports) cJSON_AddItemToArray(ports, cJSON_CreateNumber(cam_p));
+                        cJSON_AddStringToObject(dev, "signalNote", note);
+                        cJSON_AddItemToArray(devices, dev);
+                    }
+                }
+                CS_LOGI("SCAN", "Camera scan user=%d found=%d", ui.id, cJSON_GetArraySize(devices));
+                cs_store_save_scan_cache(store, req->auth_token, devices);
+                cJSON_AddItemToObject(resp, "devices", devices);
+                out = cJSON_PrintUnformatted(resp);
+                cJSON_Delete(resp);
+                send_json_str(fd, out ? 200 : 500, out ? out : "{\"error\":\"Memori tidak cukup\"}");
+            }
         }
     } else if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/camera/pair") == 0) {
         cJSON *jdid = body ? cJSON_GetObjectItemCaseSensitive(body, "deviceId") : NULL;
@@ -476,7 +694,10 @@ void cs_handle_http_api_request(int fd, const cs_config_t *cfg, cs_store_t *stor
     } else if (strcmp(req->method, "GET") == 0 && strcmp(req->path, "/api/snapshots") == 0) {
         char lim_buf[16];
         int lim = 50;
-        if (cs_url_query_param(req->query, "limit", lim_buf, sizeof(lim_buf))) lim = atoi(lim_buf);
+        if (cs_url_query_param(req->query, "limit", lim_buf, sizeof(lim_buf))) {
+            int parsed_lim = 50;
+            if (cs_parse_int_strict(lim_buf, &parsed_lim)) lim = parsed_lim;
+        }
         int rc = cs_store_list_snapshots(store, req->auth_token, lim, &out);
         send_json_str(fd, rc, out);
     } else if (strcmp(req->method, "GET") == 0 && strcmp(req->path, "/api/snapshots/export") == 0) {

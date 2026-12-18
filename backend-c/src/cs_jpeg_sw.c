@@ -1,5 +1,6 @@
 #include "cs_jpeg_sw.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -205,13 +206,19 @@ static void encode_block(cs_jbuf_t *jb, float block[64], const float fdtbl[64],
     int q[64];
     for (int i = 0; i < 64; i++) {
         float v = block[zigzag[i]] * fdtbl[zigzag[i]];
+        if (!isfinite(v)) v = 0.0f;
         int iv = (int)(v >= 0.0f ? (v + 0.5f) : (v - 0.5f));
-        if (iv > 2047) iv = 2047;
-        if (iv < -2047) iv = -2047;
+        if (i == 0) {
+            if (iv > 1023) iv = 1023;
+            if (iv < -1023) iv = -1023;
+        } else {
+            if (iv > 1023) iv = 1023;
+            if (iv < -1023) iv = -1023;
+        }
         q[i] = iv;
     }
 
-    /* DC coefficient */
+    /* DC coefficient (baseline 8-bit max magnitude diff is 11 bits) */
     int diff = q[0] - *dc_pred;
     *dc_pred = q[0];
     if (diff == 0) {
@@ -219,12 +226,13 @@ static void encode_block(cs_jbuf_t *jb, float block[64], const float fdtbl[64],
     } else {
         uint32_t mag = (uint32_t)(diff < 0 ? -diff : diff);
         int nb = bit_length_u32(mag);
+        if (nb > 11) nb = 11;
         uint32_t bits = (diff < 0) ? ((~mag) & ((1U << nb) - 1U)) : mag;
         jbuf_put_bits(jb, dc_lut->code[nb], dc_lut->len[nb]);
         jbuf_put_bits(jb, bits, nb);
     }
 
-    /* AC coefficients */
+    /* AC coefficients (baseline 8-bit max magnitude is 10 bits) */
     int last_nz = 63;
     while (last_nz > 0 && q[last_nz] == 0) {
         last_nz--;
@@ -247,6 +255,7 @@ static void encode_block(cs_jbuf_t *jb, float block[64], const float fdtbl[64],
         }
         uint32_t mag = (uint32_t)(ac < 0 ? -ac : ac);
         int nb = bit_length_u32(mag);
+        if (nb > 10) nb = 10;
         uint8_t sym = (uint8_t)((zrun << 4) | nb);
         uint32_t bits = (ac < 0) ? ((~mag) & ((1U << nb) - 1U)) : mag;
         jbuf_put_bits(jb, ac_lut->code[sym], ac_lut->len[sym]);
@@ -333,7 +342,8 @@ bool cs_jpeg_encode_raw(const cs_raw_image_t *img, int quality,
                         uint8_t **out_jpeg, size_t *out_len) {
     if (out_jpeg) *out_jpeg = NULL;
     if (out_len) *out_len = 0;
-    if (!img || !out_jpeg || !out_len || img->width <= 0 || img->height <= 0 || !img->planes[0]) {
+    if (!img || !out_jpeg || !out_len || img->width <= 0 || img->height <= 0 ||
+        img->width > 8192 || img->height > 8192 || !img->planes[0]) {
         return false;
     }
     if ((img->fmt == CS_PIX_NV12 || img->fmt == CS_PIX_NV21) && !img->planes[1]) return false;

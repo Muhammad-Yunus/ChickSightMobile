@@ -19,6 +19,11 @@ cs_http_server_t *cs_http_server_start(const cs_config_t *cfg, cs_store_t *store
 bool cs_http_server_has_camera_ws(const cs_http_server_t *server);
 void cs_http_server_stop(cs_http_server_t *server);
 
+bool cs_probe_http_get(const char *host, int port, const char *path, int timeout_ms,
+                       int *out_status, char *out_body, size_t out_cap);
+bool cs_probe_ws_handshake(const char *host, int port, const char *path, int timeout_ms,
+                           bool allow_ws_auth_401, int *out_status);
+
 #ifdef __cplusplus
 }
 #endif

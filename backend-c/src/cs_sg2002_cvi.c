@@ -6,10 +6,12 @@
 #include "cs_jpeg_sw.h"
 
 #include <dlfcn.h>
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 struct cs_sg2002_ctx {
     cs_config_t cfg;
@@ -33,6 +35,10 @@ struct cs_sg2002_ctx {
     bool cvi_ready;
     bool tdl_ready;
     bool sw_jpeg_logged;
+    bool first_frame_logged;
+    bool first_infer_logged;
+    uint64_t map_err_count;
+    uint64_t infer_err_count;
 
     CVI_S32 (*vpss_get_chn_frame)(VPSS_GRP, VPSS_CHN, VIDEO_FRAME_INFO_S *, CVI_S32);
     CVI_S32 (*vpss_release_chn_frame)(VPSS_GRP, VPSS_CHN, const VIDEO_FRAME_INFO_S *);
@@ -86,14 +92,19 @@ struct cs_sg2002_ctx {
 };
 
 static void *probe_so(const char *env_var, const char *lib_name, int flags,
+                      char *found_path, size_t found_cap,
                       char *err_buf, size_t err_cap) {
+    if (found_path && found_cap > 0) found_path[0] = '\0';
     if (err_buf && err_cap > 0) err_buf[0] = '\0';
     if (env_var) {
         const char *ov = getenv(env_var);
         if (ov && ov[0]) {
             (void)dlerror();
             void *h = dlopen(ov, flags);
-            if (h) return h;
+            if (h) {
+                if (found_path && found_cap > 0) cs_strlcpy(found_path, ov, found_cap);
+                return h;
+            }
             const char *e = dlerror();
             if (e && err_buf && err_cap > 0) cs_strlcpy(err_buf, e, err_cap);
         }
@@ -112,7 +123,10 @@ static void *probe_so(const char *env_var, const char *lib_name, int flags,
         snprintf(path, sizeof(path), "%s/%s", dirs[i], lib_name);
         (void)dlerror();
         void *h = dlopen(path, flags);
-        if (h) return h;
+        if (h) {
+            if (found_path && found_cap > 0) cs_strlcpy(found_path, path, found_cap);
+            return h;
+        }
         const char *e = dlerror();
         if (e && err_buf && err_cap > 0 && !strstr(e, "No such file")) {
             cs_strlcpy(err_buf, e, err_cap);
@@ -120,7 +134,9 @@ static void *probe_so(const char *env_var, const char *lib_name, int flags,
     }
     (void)dlerror();
     void *h = dlopen(lib_name, flags);
-    if (!h) {
+    if (h) {
+        if (found_path && found_cap > 0) cs_strlcpy(found_path, lib_name, found_cap);
+    } else {
         const char *e = dlerror();
         if (e && err_buf && err_cap > 0 && !err_buf[0]) {
             cs_strlcpy(err_buf, e, err_cap);
@@ -219,27 +235,33 @@ cs_sg2002_ctx_t *cs_sg2002_init(const cs_config_t *cfg,
         "libvpu.so", "libvi.so", "libvo.so", "libgdc.so"
     };
     for (size_t i = 0; i < sizeof(preload_libs) / sizeof(preload_libs[0]) && ctx->preload_count < 24; i++) {
-        void *h = probe_so(NULL, preload_libs[i], RTLD_LAZY | RTLD_GLOBAL, NULL, 0);
+        void *h = probe_so(NULL, preload_libs[i], RTLD_LAZY | RTLD_GLOBAL, NULL, 0, NULL, 0);
         if (h) ctx->preload_sos[ctx->preload_count++] = h;
     }
 
-    char dl_err[256];
+    char dl_err[256], so_path[256];
     ctx->cvikernel_so = probe_so("CHICKSIGHT_CVIKERNEL_LIB", "libcvikernel.so",
-                                 RTLD_LAZY | RTLD_GLOBAL, dl_err, sizeof(dl_err));
+                                 RTLD_LAZY | RTLD_GLOBAL, so_path, sizeof(so_path), dl_err, sizeof(dl_err));
+    if (ctx->cvikernel_so) CS_LOGI("SG2002", "Loaded libcvikernel.so from %s", so_path);
+
     ctx->sys_so = probe_so("CHICKSIGHT_SYS_LIB", "libsys.so",
-                           RTLD_LAZY | RTLD_GLOBAL, dl_err, sizeof(dl_err));
+                           RTLD_LAZY | RTLD_GLOBAL, so_path, sizeof(so_path), dl_err, sizeof(dl_err));
     if (!ctx->sys_so) {
         ctx->sys_so = probe_so("CHICKSIGHT_SYS_LIB", "libcvi_sys.so",
-                               RTLD_LAZY | RTLD_GLOBAL, dl_err, sizeof(dl_err));
+                               RTLD_LAZY | RTLD_GLOBAL, so_path, sizeof(so_path), dl_err, sizeof(dl_err));
     }
-    if (!ctx->sys_so && dl_err[0]) {
-        fprintf(stderr, "[ChickSight] dlopen libsys.so diagnostic: %s\n", dl_err);
+    if (ctx->sys_so) {
+        CS_LOGI("SG2002", "Loaded sys lib from %s", so_path);
+    } else if (dl_err[0]) {
+        CS_LOGW("SG2002", "dlopen libsys.so diagnostic: %s", dl_err);
     }
 
     ctx->vpss_so = probe_so("CHICKSIGHT_VPSS_LIB", "libvpss.so",
-                            RTLD_LAZY | RTLD_GLOBAL, dl_err, sizeof(dl_err));
-    if (!ctx->vpss_so && dl_err[0]) {
-        fprintf(stderr, "[ChickSight] dlopen libvpss.so failed: %s\n", dl_err);
+                            RTLD_LAZY | RTLD_GLOBAL, so_path, sizeof(so_path), dl_err, sizeof(dl_err));
+    if (ctx->vpss_so) {
+        CS_LOGI("SG2002", "Loaded libvpss.so from %s", so_path);
+    } else if (dl_err[0]) {
+        CS_LOGE("SG2002", "dlopen libvpss.so failed: %s", dl_err);
     }
     ctx->vpss_get_chn_frame = (CVI_S32 (*)(VPSS_GRP, VPSS_CHN, VIDEO_FRAME_INFO_S *, CVI_S32))
         resolve_sym(ctx, ctx->vpss_so, NULL, "CVI_VPSS_GetChnFrame");
@@ -247,7 +269,7 @@ cs_sg2002_ctx_t *cs_sg2002_init(const cs_config_t *cfg,
         resolve_sym(ctx, ctx->vpss_so, NULL, "CVI_VPSS_ReleaseChnFrame");
     ctx->vpss_ready = (ctx->vpss_get_chn_frame && ctx->vpss_release_chn_frame);
     if (ctx->vpss_so && !ctx->vpss_ready) {
-        fprintf(stderr, "[ChickSight] libvpss.so loaded but CVI_VPSS_GetChnFrame/ReleaseChnFrame missing\n");
+        CS_LOGE("SG2002", "libvpss.so loaded but CVI_VPSS_GetChnFrame/ReleaseChnFrame missing");
     }
 
     ctx->sys_mmap_cache = (void *(*)(CVI_U64, CVI_U32))
@@ -261,13 +283,15 @@ cs_sg2002_ctx_t *cs_sg2002_init(const cs_config_t *cfg,
     ctx->sys_ready = ((ctx->sys_mmap_cache || ctx->sys_mmap) && ctx->sys_munmap);
 
     ctx->venc_so = probe_so("CHICKSIGHT_VENC_LIB", "libvenc.so",
-                            RTLD_LAZY | RTLD_GLOBAL, dl_err, sizeof(dl_err));
+                            RTLD_LAZY | RTLD_GLOBAL, so_path, sizeof(so_path), dl_err, sizeof(dl_err));
     if (!ctx->venc_so) {
         ctx->venc_so = probe_so("CHICKSIGHT_VENC_LIB", "libvpu.so",
-                                RTLD_LAZY | RTLD_GLOBAL, dl_err, sizeof(dl_err));
+                                RTLD_LAZY | RTLD_GLOBAL, so_path, sizeof(so_path), dl_err, sizeof(dl_err));
     }
-    if (!ctx->venc_so && dl_err[0]) {
-        fprintf(stderr, "[ChickSight] dlopen libvenc.so diagnostic: %s\n", dl_err);
+    if (ctx->venc_so) {
+        CS_LOGI("SG2002", "Loaded venc/vpu lib from %s", so_path);
+    } else if (dl_err[0]) {
+        CS_LOGD("SG2002", "dlopen libvenc.so diagnostic: %s", dl_err);
     }
     ctx->venc_send_frame = (CVI_S32 (*)(VENC_CHN, const VIDEO_FRAME_INFO_S *, CVI_S32))
         resolve_sym(ctx, ctx->venc_so, NULL, "CVI_VENC_SendFrame");
@@ -279,9 +303,11 @@ cs_sg2002_ctx_t *cs_sg2002_init(const cs_config_t *cfg,
 
 #if defined(CHICKSIGHT_HAS_CVIRUNTIME) && CHICKSIGHT_HAS_CVIRUNTIME
     ctx->cvi_so = probe_so("CHICKSIGHT_CVIRUNTIME_LIB", "libcviruntime.so",
-                           RTLD_LAZY | RTLD_GLOBAL, dl_err, sizeof(dl_err));
-    if (!ctx->cvi_so && dl_err[0]) {
-        fprintf(stderr, "[ChickSight] dlopen libcviruntime.so failed: %s\n", dl_err);
+                           RTLD_LAZY | RTLD_GLOBAL, so_path, sizeof(so_path), dl_err, sizeof(dl_err));
+    if (ctx->cvi_so) {
+        CS_LOGI("SG2002", "Loaded libcviruntime.so from %s", so_path);
+    } else if (dl_err[0]) {
+        CS_LOGE("SG2002", "dlopen libcviruntime.so failed: %s", dl_err);
     }
     if (ctx->cvi_so) {
         ctx->cvi_register_model = (CVI_RC (*)(const char *, CVI_MODEL_HANDLE *))
@@ -302,12 +328,17 @@ cs_sg2002_ctx_t *cs_sg2002_init(const cs_config_t *cfg,
                           ctx->cvi_forward && ctx->cvi_cleanup_model &&
                           ctx->cvi_tensor_shape && ctx->cvi_tensor_ptr &&
                           ctx->cvi_tensor_qscale);
+        if (!ctx->cvi_ready) {
+            CS_LOGE("SG2002", "libcviruntime.so missing required CVI_NN_* symbols");
+        }
     }
 #endif
 
 #if defined(CHICKSIGHT_HAS_TDL) && CHICKSIGHT_HAS_TDL
-    ctx->tdl_so = probe_so("CHICKSIGHT_TDL_LIB", "libtdl_core.so", RTLD_LAZY | RTLD_GLOBAL, NULL, 0);
+    ctx->tdl_so = probe_so("CHICKSIGHT_TDL_LIB", "libtdl_core.so",
+                           RTLD_LAZY | RTLD_GLOBAL, so_path, sizeof(so_path), NULL, 0);
     if (ctx->tdl_so) {
+        CS_LOGI("SG2002", "Loaded libtdl_core.so from %s", so_path);
         ctx->tdl_create_handle = (TDLHandle (*)(int32_t))dlsym(ctx->tdl_so, "TDL_CreateHandle");
         ctx->tdl_destroy_handle = (int32_t (*)(TDLHandle))dlsym(ctx->tdl_so, "TDL_DestroyHandle");
         ctx->tdl_wrap_frame = (TDLImage (*)(void *, bool, bool))dlsym(ctx->tdl_so, "TDL_WrapFrame");
@@ -371,8 +402,7 @@ cs_sg2002_ctx_t *cs_sg2002_init(const cs_config_t *cfg,
 #endif
 #endif
 
-    fprintf(stderr,
-            "[ChickSight] SG2002 runtime probe: vpss=%d sys=%d cviruntime=%d venc=%d tdl=%d\n",
+    CS_LOGI("SG2002", "Runtime probe summary: vpss=%d sys=%d cviruntime=%d venc=%d tdl=%d",
             ctx->vpss_ready ? 1 : 0, ctx->sys_ready ? 1 : 0,
             ctx->cvi_ready ? 1 : 0, ctx->venc_ready ? 1 : 0, ctx->tdl_ready ? 1 : 0);
     return ctx;
@@ -441,29 +471,50 @@ static bool is_yolo_cvi_type(const char *mt) {
 }
 
 bool cs_sg2002_open_model(cs_sg2002_ctx_t *ctx) {
-    if (!ctx || !ctx->cfg.model_path[0]) return false;
+    if (!ctx || !ctx->cfg.model_path[0]) {
+        CS_LOGW("TPU", "No --model path configured; TPU inference inactive");
+        return false;
+    }
+    if (access(ctx->cfg.model_path, R_OK) != 0) {
+        CS_LOGE("TPU", "Model file not readable at %s (%s)", ctx->cfg.model_path, strerror(errno));
+        return false;
+    }
 
 #if defined(CHICKSIGHT_HAS_CVIRUNTIME) && CHICKSIGHT_HAS_CVIRUNTIME
     bool prefer_tdl = (getenv("CHICKSIGHT_PREFER_TDL") != NULL && ctx->tdl_ready);
     if (ctx->cvi_ready && !prefer_tdl && is_yolo_cvi_type(ctx->cfg.model_type)) {
-        if (ctx->cvi_register_model(ctx->cfg.model_path, &ctx->cvi_model) == CVI_RC_SUCCESS &&
-            ctx->cvi_model != NULL) {
-            if (ctx->cvi_get_io_tensors(ctx->cvi_model, &ctx->cvi_inputs, &ctx->cvi_in_num,
-                                        &ctx->cvi_outputs, &ctx->cvi_out_num) == CVI_RC_SUCCESS &&
-                ctx->cvi_in_num > 0 && ctx->cvi_out_num > 0) {
+        CVI_RC rc = ctx->cvi_register_model(ctx->cfg.model_path, &ctx->cvi_model);
+        if (rc == CVI_RC_SUCCESS && ctx->cvi_model != NULL) {
+            CVI_RC io_rc = ctx->cvi_get_io_tensors(ctx->cvi_model, &ctx->cvi_inputs, &ctx->cvi_in_num,
+                                                   &ctx->cvi_outputs, &ctx->cvi_out_num);
+            if (io_rc == CVI_RC_SUCCESS && ctx->cvi_in_num > 0 && ctx->cvi_out_num > 0) {
                 ctx->cvi_model_loaded = true;
                 CVI_SHAPE in_sh = get_cvi_shape(ctx, &ctx->cvi_inputs[0]);
-                fprintf(stderr,
-                        "[ChickSight] Loaded .cvimodel via libcviruntime.so (%s): in=%d out=%d shape=[%d,%d,%d,%d] fmt=%d\n",
-                        ctx->cfg.model_path, ctx->cvi_in_num, ctx->cvi_out_num,
+                CS_LOGI("TPU", "Loaded .cvimodel via libcviruntime.so (%s): in=%d out=%d",
+                        ctx->cfg.model_path, ctx->cvi_in_num, ctx->cvi_out_num);
+                CS_LOGI("TPU", "  in[0]: dims=[%d,%d,%d,%d] fmt=%d qscale=%.6f zp=%d mem=%zu",
                         in_sh.dim[0], in_sh.dim[1], in_sh.dim[2], in_sh.dim[3],
-                        (int)ctx->cvi_inputs[0].fmt);
+                        (int)ctx->cvi_inputs[0].fmt,
+                        (double)get_cvi_qscale(ctx, &ctx->cvi_inputs[0]),
+                        (int)get_cvi_zero_point(&ctx->cvi_inputs[0]),
+                        (size_t)ctx->cvi_inputs[0].mem_size);
+                for (int i = 0; i < ctx->cvi_out_num && i < 16; i++) {
+                    CVI_SHAPE osh = get_cvi_shape(ctx, &ctx->cvi_outputs[i]);
+                    CS_LOGI("TPU", "  out[%d]: ndim=%d dims=[%d,%d,%d,%d] fmt=%d qscale=%.6f zp=%d",
+                            i, (int)osh.dim_size,
+                            osh.dim[0], osh.dim[1], osh.dim[2], osh.dim[3],
+                            (int)ctx->cvi_outputs[i].fmt,
+                            (double)get_cvi_qscale(ctx, &ctx->cvi_outputs[i]),
+                            (int)get_cvi_zero_point(&ctx->cvi_outputs[i]));
+                }
                 return true;
             }
+            CS_LOGE("TPU", "CVI_NN_GetInputOutputTensors failed rc=%d (in=%d out=%d)",
+                    (int)io_rc, ctx->cvi_in_num, ctx->cvi_out_num);
             ctx->cvi_cleanup_model(ctx->cvi_model);
             ctx->cvi_model = NULL;
         } else {
-            fprintf(stderr, "[ChickSight] CVI_NN_RegisterModel failed for %s\n", ctx->cfg.model_path);
+            CS_LOGE("TPU", "CVI_NN_RegisterModel failed rc=%d for %s", (int)rc, ctx->cfg.model_path);
         }
     }
 #endif
@@ -475,12 +526,14 @@ bool cs_sg2002_open_model(cs_sg2002_ctx_t *ctx) {
         ctx->tdl_last_thresh = -1.0;
         if (ctx->tdl_handle) {
             const char *mcfg = ctx->cfg.model_config_json[0] ? ctx->cfg.model_config_json : NULL;
-            if (ctx->tdl_open_model(ctx->tdl_handle, ctx->tdl_model_id,
-                                    ctx->cfg.model_path, mcfg, ctx->cfg.vpss_dev) == 0) {
+            int trc = ctx->tdl_open_model(ctx->tdl_handle, ctx->tdl_model_id,
+                                          ctx->cfg.model_path, mcfg, ctx->cfg.vpss_dev);
+            if (trc == 0) {
                 ctx->tdl_model_loaded = true;
-                fprintf(stderr, "[ChickSight] Loaded .cvimodel via libtdl_core.so (%s)\n", ctx->cfg.model_path);
+                CS_LOGI("TPU", "Loaded .cvimodel via libtdl_core.so (%s)", ctx->cfg.model_path);
                 return true;
             }
+            CS_LOGE("TPU", "TDL_OpenModel failed rc=%d for %s", trc, ctx->cfg.model_path);
             ctx->tdl_destroy_handle(ctx->tdl_handle);
             ctx->tdl_handle = NULL;
         }
@@ -640,7 +693,7 @@ bool cs_sg2002_encode_jpeg_b64(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
                     ok = true;
                     if (!ctx->sw_jpeg_logged) {
                         ctx->sw_jpeg_logged = true;
-                        fprintf(stderr, "[ChickSight] Using Pure-C software JPEG preview encoder (%zu bytes)\n", sw_len);
+                        CS_LOGI("JPEG", "Using Pure-C software JPEG preview encoder (%zu bytes)", sw_len);
                     }
                 }
             }
@@ -658,8 +711,12 @@ bool cs_sg2002_encode_jpeg_b64(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
 static bool map_vframe_planes(cs_sg2002_ctx_t *ctx, const VIDEO_FRAME_S *vf,
                               cs_raw_image_t *out_img,
                               void **mapped_ptrs, CVI_U32 *mapped_lens, int *mapped_cnt) {
+    if (!ctx || !vf || !out_img || !mapped_ptrs || !mapped_lens || !mapped_cnt) return false;
     *mapped_cnt = 0;
     memset(out_img, 0, sizeof(*out_img));
+    if (vf->u32Width == 0 || vf->u32Height == 0 || vf->u32Width > 8192 || vf->u32Height > 8192) {
+        return false;
+    }
     out_img->width = (int)vf->u32Width;
     out_img->height = (int)vf->u32Height;
 
@@ -680,6 +737,11 @@ static bool map_vframe_planes(cs_sg2002_ctx_t *ctx, const VIDEO_FRAME_S *vf,
     } else if (pf == PIXEL_FORMAT_YUV_PLANAR_420) {
         out_img->fmt = CS_PIX_YUV420P; planes = 3;
     } else {
+        ctx->map_err_count++;
+        if (ctx->map_err_count == 1 || (ctx->map_err_count % 300) == 0) {
+            CS_LOGE("SG2002", "Unsupported VPSS pixel format %d (%ux%u)",
+                    (int)pf, vf->u32Width, vf->u32Height);
+        }
         return false;
     }
 
@@ -690,23 +752,48 @@ static bool map_vframe_planes(cs_sg2002_ctx_t *ctx, const VIDEO_FRAME_S *vf,
         } else if (vf->u64PhyAddr[p] != 0 && ctx->sys_ready) {
             CVI_U32 len = vf->u32Length[p];
             if (len == 0) {
-                CVI_U32 st = vf->u32Stride[p] ? vf->u32Stride[p] : vf->u32Width;
-                len = st * (p == 0 ? vf->u32Height : (vf->u32Height / 2));
-                if (planes == 3 && out_img->fmt <= CS_PIX_BGR888_PLANAR) len = st * vf->u32Height;
+                CVI_U32 def_st = (planes == 1 && (out_img->fmt == CS_PIX_RGB888 || out_img->fmt == CS_PIX_BGR888))
+                    ? (vf->u32Width * 3U) : vf->u32Width;
+                CVI_U32 st = vf->u32Stride[p] ? vf->u32Stride[p] : def_st;
+                if (planes == 3 && out_img->fmt <= CS_PIX_BGR888_PLANAR) {
+                    len = st * vf->u32Height;
+                } else {
+                    len = st * (p == 0 ? vf->u32Height : ((vf->u32Height + 1U) / 2U));
+                }
             }
+            if (len == 0) goto fail_unmap;
             void *va = ctx->sys_mmap_cache ? ctx->sys_mmap_cache(vf->u64PhyAddr[p], len)
                                            : ctx->sys_mmap(vf->u64PhyAddr[p], len);
-            if (!va) return false;
+            if (!va) {
+                ctx->map_err_count++;
+                if (ctx->map_err_count == 1 || (ctx->map_err_count % 300) == 0) {
+                    CS_LOGE("SG2002", "SYS_Mmap failed for plane=%d phy=0x%llx len=%u",
+                            p, (unsigned long long)vf->u64PhyAddr[p], (unsigned)len);
+                }
+                goto fail_unmap;
+            }
             if (ctx->sys_ion_invalidate) ctx->sys_ion_invalidate(vf->u64PhyAddr[p], va, len);
             out_img->planes[p] = (const uint8_t *)va;
             mapped_ptrs[*mapped_cnt] = va;
             mapped_lens[*mapped_cnt] = len;
             (*mapped_cnt)++;
         } else {
-            return false;
+            ctx->map_err_count++;
+            if (ctx->map_err_count == 1 || (ctx->map_err_count % 300) == 0) {
+                CS_LOGE("SG2002", "Frame plane %d has null virAddr and no phyAddr/sys_ready=%d",
+                        p, ctx->sys_ready ? 1 : 0);
+            }
+            goto fail_unmap;
         }
     }
     return true;
+
+fail_unmap:
+    for (int m = 0; m < *mapped_cnt; m++) {
+        if (ctx->sys_munmap) ctx->sys_munmap(mapped_ptrs[m], mapped_lens[m]);
+    }
+    *mapped_cnt = 0;
+    return false;
 }
 
 bool cs_sg2002_run_inference(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
@@ -725,20 +812,43 @@ bool cs_sg2002_run_inference(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
         if (net_h <= 0) net_h = ctx->meta.input_h > 0 ? ctx->meta.input_h : 640;
 
         cs_tensor_fmt_t in_fmt = CS_TENSOR_UINT8;
-        if (!map_cvi_tensor_fmt(in_t->fmt, &in_fmt)) return false;
+        if (!map_cvi_tensor_fmt(in_t->fmt, &in_fmt)) {
+            ctx->infer_err_count++;
+            if (ctx->infer_err_count == 1 || (ctx->infer_err_count % 300) == 0) {
+                CS_LOGE("TPU", "Unsupported CVI input tensor fmt=%d", (int)in_t->fmt);
+            }
+            return false;
+        }
+
+        if (!ctx->first_frame_logged) {
+            ctx->first_frame_logged = true;
+            const VIDEO_FRAME_S *vf = &frame->vframe.stVFrame;
+            CS_LOGI("TPU", "First VPSS frame: %ux%u fmt=%d stride=[%u,%u,%u] vir0=%d phy0=0x%llx -> net=%dx%d %s",
+                    vf->u32Width, vf->u32Height, (int)vf->enPixelFormat,
+                    vf->u32Stride[0], vf->u32Stride[1], vf->u32Stride[2],
+                    vf->pu8VirAddr[0] ? 1 : 0, (unsigned long long)vf->u64PhyAddr[0],
+                    net_w, net_h, is_nhwc ? "NHWC" : "NCHW");
+        }
 
         cs_raw_image_t raw_img;
         void *mapped[3] = {0};
         CVI_U32 mapped_len[3] = {0};
         int mapped_cnt = 0;
         if (!map_vframe_planes(ctx, &frame->vframe.stVFrame, &raw_img, mapped, mapped_len, &mapped_cnt)) {
-            for (int m = 0; m < mapped_cnt; m++) ctx->sys_munmap(mapped[m], mapped_len[m]);
             return false;
         }
 
         cs_letterbox_t lb;
         memset(&lb, 0, sizeof(lb));
         void *in_ptr = get_cvi_ptr(ctx, in_t);
+        if (!in_ptr) {
+            for (int m = 0; m < mapped_cnt; m++) ctx->sys_munmap(mapped[m], mapped_len[m]);
+            ctx->infer_err_count++;
+            if (ctx->infer_err_count == 1 || (ctx->infer_err_count % 300) == 0) {
+                CS_LOGE("TPU", "CVI_NN_TensorPtr returned NULL for input tensor");
+            }
+            return false;
+        }
         size_t in_bytes = in_t->mem_size > 0 ? (size_t)in_t->mem_size
                                              : (size_t)net_w * (size_t)net_h * 3 * 4;
         bool prep_ok = cs_yolo_preprocess_image(
@@ -746,10 +856,23 @@ bool cs_sg2002_run_inference(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
             get_cvi_qscale(ctx, in_t), get_cvi_zero_point(in_t),
             in_ptr, in_bytes, &lb);
         for (int m = 0; m < mapped_cnt; m++) ctx->sys_munmap(mapped[m], mapped_len[m]);
-        if (!prep_ok) return false;
+        if (!prep_ok) {
+            ctx->infer_err_count++;
+            if (ctx->infer_err_count == 1 || (ctx->infer_err_count % 300) == 0) {
+                CS_LOGE("TPU", "Preprocess failed (in_bytes=%zu raw=%dx%d fmt=%d)",
+                        in_bytes, raw_img.width, raw_img.height, (int)raw_img.fmt);
+            }
+            return false;
+        }
 
-        if (ctx->cvi_forward(ctx->cvi_model, ctx->cvi_inputs, ctx->cvi_in_num,
-                             ctx->cvi_outputs, ctx->cvi_out_num) != CVI_RC_SUCCESS) {
+        CVI_RC fwd_rc = ctx->cvi_forward(ctx->cvi_model, ctx->cvi_inputs, ctx->cvi_in_num,
+                                         ctx->cvi_outputs, ctx->cvi_out_num);
+        if (fwd_rc != CVI_RC_SUCCESS) {
+            ctx->infer_err_count++;
+            if (ctx->infer_err_count == 1 || (ctx->infer_err_count % 300) == 0) {
+                CS_LOGE("TPU", "CVI_NN_Forward failed rc=%d (frame=%llu)",
+                        (int)fwd_rc, (unsigned long long)frame_id);
+            }
             return false;
         }
 
@@ -772,6 +895,11 @@ bool cs_sg2002_run_inference(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
         out_parsed->boxes_count = cs_yolo_decode_outputs(
             views, n_out, &lb, conf_thresh, iou_th,
             ctx->labels, ctx->labels_count, out_parsed->boxes, CS_MAX_BOXES);
+        if (!ctx->first_infer_logged) {
+            ctx->first_infer_logged = true;
+            CS_LOGI("TPU", "First inference decoded %d boxes (conf>=%.2f iou=%.2f)",
+                    out_parsed->boxes_count, (double)conf_thresh, (double)iou_th);
+        }
         return true;
     }
 #endif

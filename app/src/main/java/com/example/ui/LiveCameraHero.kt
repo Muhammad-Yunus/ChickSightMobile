@@ -114,7 +114,7 @@ fun LiveCameraHero(
     }
 
     val hasAnyVideo = displayBitmap != null
-    val isStreamActive = directWsConnected || wsConnected || mjpegLoaded
+    val isStreamActive = directWsConnected || mjpegLoaded || (wsConnected && liveFrame != null)
     val effectiveDirection = YoloParser.normalizeLineDirection(config.lineDirection, config.lineOrientation)
     val configuredLine = YoloParser.configToCountingLine(config)
     val textMeasurer = rememberTextMeasurer()
@@ -365,7 +365,8 @@ fun LiveCameraHero(
                                     text = when {
                                         directWsConnected || (wsConnected && liveFrame != null) -> "Kamera Terhubung"
                                         mjpegLoaded -> "Kamera Aktif"
-                                        else -> "${config.name} · Siap"
+                                        wsConnected -> "Kamera Offline · Server OK"
+                                        else -> "${config.name} · Offline"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color.White,

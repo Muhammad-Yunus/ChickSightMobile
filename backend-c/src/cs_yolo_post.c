@@ -57,6 +57,13 @@ static float read_tensor_elem(const cs_yolo_tensor_view_t *t, size_t idx) {
     }
 }
 
+static float safe_sigmoid(float x) {
+    if (!isfinite(x)) return 0.0f;
+    if (x > 40.0f) return 1.0f;
+    if (x < -40.0f) return 0.0f;
+    return 1.0f / (1.0f + expf(-x));
+}
+
 static void write_quant_pixel(cs_tensor_fmt_t fmt, float qscale, int32_t zero_point,
                               void *dst_buf, size_t idx, uint8_t pix_u8) {
     switch (fmt) {
@@ -64,7 +71,7 @@ static void write_quant_pixel(cs_tensor_fmt_t fmt, float qscale, int32_t zero_po
             ((uint8_t *)dst_buf)[idx] = pix_u8;
             break;
         case CS_TENSOR_INT8: {
-            float scale = (fabsf(qscale) > 1e-12f) ? qscale : 1.0f;
+            float scale = (isfinite(qscale) && fabsf(qscale) > 1e-12f && fabsf(qscale) < 1e6f) ? qscale : 1.0f;
             float norm = (float)pix_u8 / 255.0f;
             int q = (int)lrintf(norm * scale) + (int)zero_point;
             if (q < -128) q = -128;
@@ -245,7 +252,7 @@ bool cs_yolo_preprocess_image(const cs_raw_image_t *img,
                               void *dst_buf, size_t dst_bytes,
                               cs_letterbox_t *out_lb) {
     if (!img || !dst_buf || !img->planes[0] || img->width <= 0 || img->height <= 0 ||
-        net_w <= 0 || net_h <= 0) {
+        net_w <= 0 || net_h <= 0 || net_w > 2048 || net_h > 2048) {
         return false;
     }
     if ((img->fmt == CS_PIX_NV21 || img->fmt == CS_PIX_NV12) && !img->planes[1]) return false;
@@ -267,6 +274,8 @@ bool cs_yolo_preprocess_image(const cs_raw_image_t *img,
     int new_h = (int)floorf((float)img->height * scale + 0.5f);
     if (new_w < 1) new_w = 1;
     if (new_h < 1) new_h = 1;
+    if (new_w > net_w) new_w = net_w;
+    if (new_h > net_h) new_h = net_h;
     int pad_x = (net_w - new_w) / 2;
     int pad_y = (net_h - new_h) / 2;
 
@@ -280,21 +289,58 @@ bool cs_yolo_preprocess_image(const cs_raw_image_t *img,
         out_lb->src_h = img->height;
     }
 
+    int sx_lut[2048];
+    for (int dx = 0; dx < new_w; dx++) {
+        int sx = (int)(((float)dx + 0.5f) / scale);
+        if (sx < 0) sx = 0;
+        if (sx >= img->width) sx = img->width - 1;
+        sx_lut[dx] = sx;
+    }
+
     for (int dy = 0; dy < net_h; dy++) {
         bool in_y = (dy >= pad_y && dy < pad_y + new_h);
-        int sy = in_y ? (int)(((float)(dy - pad_y) + 0.5f) / scale) : 0;
-        if (sy >= img->height) sy = img->height - 1;
-        for (int dx = 0; dx < net_w; dx++) {
-            uint8_t r = 114, g = 114, b = 114;
-            if (in_y && dx >= pad_x && dx < pad_x + new_w) {
-                int sx = (int)(((float)(dx - pad_x) + 0.5f) / scale);
-                if (sx >= img->width) sx = img->width - 1;
-                fetch_rgb_pixel(img, sx, sy, &r, &g, &b);
+        size_t row_base = (size_t)dy * (size_t)net_w;
+        if (!in_y) {
+            for (int dx = 0; dx < net_w; dx++) {
+                size_t p_idx = row_base + (size_t)dx;
+                if (is_nhwc) {
+                    size_t base = p_idx * 3;
+                    write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, base + 0, 114);
+                    write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, base + 1, 114);
+                    write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, base + 2, 114);
+                } else {
+                    write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, p_idx, 114);
+                    write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, plane_sz + p_idx, 114);
+                    write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, plane_sz * 2 + p_idx, 114);
+                }
             }
+            continue;
+        }
+
+        int sy = (int)(((float)(dy - pad_y) + 0.5f) / scale);
+        if (sy < 0) sy = 0;
+        if (sy >= img->height) sy = img->height - 1;
+
+        for (int dx = 0; dx < pad_x; dx++) {
+            size_t p_idx = row_base + (size_t)dx;
+            if (is_nhwc) {
+                size_t base = p_idx * 3;
+                write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, base + 0, 114);
+                write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, base + 1, 114);
+                write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, base + 2, 114);
+            } else {
+                write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, p_idx, 114);
+                write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, plane_sz + p_idx, 114);
+                write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, plane_sz * 2 + p_idx, 114);
+            }
+        }
+        for (int dx = 0; dx < new_w; dx++) {
+            uint8_t r = 114, g = 114, b = 114;
+            fetch_rgb_pixel(img, sx_lut[dx], sy, &r, &g, &b);
             uint8_t c0 = is_bgr ? b : r;
             uint8_t c1 = g;
             uint8_t c2 = is_bgr ? r : b;
-            size_t p_idx = (size_t)dy * (size_t)net_w + (size_t)dx;
+            size_t p_idx = row_base + (size_t)(pad_x + dx);
             if (is_nhwc) {
                 size_t base = p_idx * 3;
                 write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, base + 0, c0);
@@ -304,6 +350,19 @@ bool cs_yolo_preprocess_image(const cs_raw_image_t *img,
                 write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, p_idx, c0);
                 write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, plane_sz + p_idx, c1);
                 write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, plane_sz * 2 + p_idx, c2);
+            }
+        }
+        for (int dx = pad_x + new_w; dx < net_w; dx++) {
+            size_t p_idx = row_base + (size_t)dx;
+            if (is_nhwc) {
+                size_t base = p_idx * 3;
+                write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, base + 0, 114);
+                write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, base + 1, 114);
+                write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, base + 2, 114);
+            } else {
+                write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, p_idx, 114);
+                write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, plane_sz + p_idx, 114);
+                write_quant_pixel(dst_fmt, qscale, zero_point, dst_buf, plane_sz * 2 + p_idx, 114);
             }
         }
     }
@@ -348,14 +407,17 @@ static void push_cand(cs_cand_box_t *cands, int *cnt, float x1, float y1,
 }
 
 static float dfl_dist16(const float *bins) {
-    float maxv = bins[0];
-    for (int i = 1; i < 16; i++) {
-        if (bins[i] > maxv) maxv = bins[i];
+    float maxv = -1e30f;
+    for (int i = 0; i < 16; i++) {
+        if (isfinite(bins[i]) && bins[i] > maxv) maxv = bins[i];
     }
+    if (maxv < -1e20f) return 0.0f;
     float exps[16];
     float sum = 0.0f;
     for (int i = 0; i < 16; i++) {
-        exps[i] = expf(bins[i] - maxv);
+        float diff = isfinite(bins[i]) ? (bins[i] - maxv) : -40.0f;
+        if (diff < -40.0f) diff = -40.0f;
+        exps[i] = expf(diff);
         sum += exps[i];
     }
     if (sum <= 1e-9f) return 0.0f;
@@ -374,17 +436,15 @@ static float read_grid_ch(const cs_yolo_tensor_view_t *t, bool nhwc, int c, int 
 }
 
 static bool extract_4d_grid(const cs_yolo_tensor_view_t *t, int *out_c, int *out_h, int *out_w, bool *out_nhwc) {
-    if (!t || !t->data) return false;
+    if (!t || !t->data || t->dim_count != 4) return false;
     int d0 = t->dims[0], d1 = t->dims[1], d2 = t->dims[2], d3 = t->dims[3];
-    if (t->dim_count == 4 && d0 == 1) {
-        if (d1 == d2 || (d3 <= 256 && d1 > d3 && d2 > d3)) {
-            *out_h = d1; *out_w = d2; *out_c = d3; *out_nhwc = true;
-            return true;
-        }
-        *out_c = d1; *out_h = d2; *out_w = d3; *out_nhwc = false;
-        return true;
+    if (d0 != 1 || d1 <= 0 || d2 <= 0 || d3 <= 0) return false;
+    if (d1 == d2 || (d3 <= 256 && d1 > d3 && d2 > d3)) {
+        *out_h = d1; *out_w = d2; *out_c = d3; *out_nhwc = true;
+        return (*out_h <= 1024 && *out_w <= 1024 && *out_c <= 1024);
     }
-    return false;
+    *out_c = d1; *out_h = d2; *out_w = d3; *out_nhwc = false;
+    return (*out_h <= 1024 && *out_w <= 1024 && *out_c <= 1024);
 }
 
 static void decode_dfl_heads(const cs_yolo_tensor_view_t *outputs, int output_num,
@@ -398,7 +458,7 @@ static void decode_dfl_heads(const cs_yolo_tensor_view_t *outputs, int output_nu
         if (used[i]) continue;
         int c0 = 0, gh0 = 0, gw0 = 0;
         bool nhwc0 = false;
-        if (!extract_4d_grid(&outputs[i], &c0, &gh0, &gw0, &nhwc0) || gh0 <= 0 || gw0 <= 0) continue;
+        if (!extract_4d_grid(&outputs[i], &c0, &gh0, &gw0, &nhwc0)) continue;
 
         float stride_x = (float)lb->net_w / (float)gw0;
         float stride_y = (float)lb->net_h / (float)gh0;
@@ -413,13 +473,13 @@ static void decode_dfl_heads(const cs_yolo_tensor_view_t *outputs, int output_nu
                     float best_logit = logit_thresh;
                     for (int k = 0; k < nc; k++) {
                         float lg = read_grid_ch(&outputs[i], nhwc0, 64 + k, gh0, gw0, gy, gx, c0);
-                        if (lg > best_logit) {
+                        if (isfinite(lg) && lg > best_logit) {
                             best_logit = lg;
                             best_cls = k;
                         }
                     }
                     if (best_cls < 0) continue;
-                    float score = 1.0f / (1.0f + expf(-best_logit));
+                    float score = safe_sigmoid(best_logit);
                     float dists[4];
                     for (int side = 0; side < 4; side++) {
                         float bins[16];
@@ -452,11 +512,9 @@ static void decode_dfl_heads(const cs_yolo_tensor_view_t *outputs, int output_nu
             if (ghj != gh0 || gwj != gw0) continue;
             if (cj == 64 && !box_t) {
                 box_t = &outputs[j]; box_nhwc = nhwcj; used[j] = true;
-            } else if (cj >= 1 && cj != 64 && (!cls_t || cj > nc)) {
+            } else if (cj >= 1 && cj != 64 && (!cls_t || nc == 1)) {
                 /* Skip 1-channel confidence sum head if a wider multi-class head exists */
-                if (!cls_t || nc == 1) {
-                    cls_t = &outputs[j]; cls_nhwc = nhwcj; nc = cj; used[j] = true;
-                }
+                cls_t = &outputs[j]; cls_nhwc = nhwcj; nc = cj; used[j] = true;
             }
         }
         if (!box_t || !cls_t || nc <= 0) continue;
@@ -467,13 +525,13 @@ static void decode_dfl_heads(const cs_yolo_tensor_view_t *outputs, int output_nu
                 float best_logit = logit_thresh;
                 for (int k = 0; k < nc; k++) {
                     float lg = read_grid_ch(cls_t, cls_nhwc, k, gh0, gw0, gy, gx, nc);
-                    if (lg > best_logit) {
+                    if (isfinite(lg) && lg > best_logit) {
                         best_logit = lg;
                         best_cls = k;
                     }
                 }
                 if (best_cls < 0) continue;
-                float score = 1.0f / (1.0f + expf(-best_logit));
+                float score = safe_sigmoid(best_logit);
                 float dists[4];
                 for (int side = 0; side < 4; side++) {
                     float bins[16];
@@ -523,7 +581,7 @@ static void decode_single_head(const cs_yolo_tensor_view_t *t,
         return;
     }
 
-    if (rows <= 0 || cols < 5) return;
+    if (rows <= 0 || rows > 100000 || cols < 5 || cols > 1024) return;
 
     /* Detect post-NMS [N, 6]: x1, y1, x2, y2, score, class_id */
     if (!ch_first && cols == 6) {
@@ -533,8 +591,9 @@ static void decode_single_head(const cs_yolo_tensor_view_t *t,
             float x2 = read_tensor_elem(t, (size_t)r * 6 + 2);
             float y2 = read_tensor_elem(t, (size_t)r * 6 + 3);
             float sc = read_tensor_elem(t, (size_t)r * 6 + 4);
-            int cls = (int)lrintf(read_tensor_elem(t, (size_t)r * 6 + 5));
-            if (sc < conf_thresh) continue;
+            float clsf = read_tensor_elem(t, (size_t)r * 6 + 5);
+            if (!isfinite(sc) || !isfinite(clsf) || sc < conf_thresh) continue;
+            int cls = (int)lrintf(clampf_val(clsf, -10000.0f, 10000.0f));
             if (x2 <= 1.5f && y2 <= 1.5f) {
                 x1 *= (float)lb->net_w; x2 *= (float)lb->net_w;
                 y1 *= (float)lb->net_h; y2 *= (float)lb->net_h;
@@ -552,7 +611,8 @@ static void decode_single_head(const cs_yolo_tensor_view_t *t,
             size_t idx = ch_first ? ((size_t)(4 + k) * (size_t)rows + (size_t)r)
                                   : ((size_t)r * (size_t)cols + (size_t)(4 + k));
             float raw = read_tensor_elem(t, idx);
-            float sc = (raw < 0.0f || raw > 1.0f) ? (1.0f / (1.0f + expf(-raw))) : raw;
+            if (!isfinite(raw)) continue;
+            float sc = (raw < 0.0f || raw > 1.0f) ? safe_sigmoid(raw) : raw;
             if (sc >= best_sc) {
                 best_sc = sc;
                 best_cls = k;
@@ -563,6 +623,7 @@ static void decode_single_head(const cs_yolo_tensor_view_t *t,
         float cy = read_tensor_elem(t, ch_first ? (1 * (size_t)rows + (size_t)r) : ((size_t)r * (size_t)cols + 1));
         float bw = read_tensor_elem(t, ch_first ? (2 * (size_t)rows + (size_t)r) : ((size_t)r * (size_t)cols + 2));
         float bh = read_tensor_elem(t, ch_first ? (3 * (size_t)rows + (size_t)r) : ((size_t)r * (size_t)cols + 3));
+        if (!isfinite(cx) || !isfinite(cy) || !isfinite(bw) || !isfinite(bh)) continue;
         if (cx <= 1.5f && cy <= 1.5f && bw <= 1.5f && bh <= 1.5f) {
             cx *= (float)lb->net_w; bw *= (float)lb->net_w;
             cy *= (float)lb->net_h; bh *= (float)lb->net_h;
@@ -597,7 +658,7 @@ int cs_yolo_decode_outputs(const cs_yolo_tensor_view_t *outputs, int output_num,
     }
 
     bool suppressed[CS_YOLO_MAX_CANDIDATES];
-    memset(suppressed, 0, (size_t)cand_cnt * sizeof(bool));
+    if (cand_cnt > 0) memset(suppressed, 0, (size_t)cand_cnt * sizeof(bool));
     float iou_lim = clampf_val(iou_thresh, 0.1f, 0.95f);
 
     int out_count = 0;

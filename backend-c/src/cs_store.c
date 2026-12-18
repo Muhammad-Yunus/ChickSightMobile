@@ -12,14 +12,22 @@
 
 static cJSON *create_empty_db(void) {
     cJSON *db = cJSON_CreateObject();
-    cJSON_AddArrayToObject(db, "users");
-    cJSON_AddArrayToObject(db, "sessions");
-    cJSON_AddArrayToObject(db, "cameraConfigs");
-    cJSON_AddArrayToObject(db, "batches");
-    cJSON_AddArrayToObject(db, "detectionSnapshots");
-    cJSON_AddArrayToObject(db, "alerts");
-    cJSON_AddObjectToObject(db, "discoveredCamerasCache");
+    if (!db) return NULL;
+    if (!cJSON_AddArrayToObject(db, "users") ||
+        !cJSON_AddArrayToObject(db, "sessions") ||
+        !cJSON_AddArrayToObject(db, "cameraConfigs") ||
+        !cJSON_AddArrayToObject(db, "batches") ||
+        !cJSON_AddArrayToObject(db, "detectionSnapshots") ||
+        !cJSON_AddArrayToObject(db, "alerts") ||
+        !cJSON_AddObjectToObject(db, "discoveredCamerasCache")) {
+        cJSON_Delete(db);
+        return NULL;
+    }
     cJSON *seq = cJSON_AddObjectToObject(db, "seq");
+    if (!seq) {
+        cJSON_Delete(db);
+        return NULL;
+    }
     cJSON_AddNumberToObject(seq, "user", 1);
     cJSON_AddNumberToObject(seq, "session", 1);
     cJSON_AddNumberToObject(seq, "config", 1);
@@ -47,23 +55,43 @@ static void ensure_db_shape(cJSON *db) {
         cJSON_DeleteItemFromObjectCaseSensitive(db, "seq");
         seq = cJSON_AddObjectToObject(db, "seq");
     }
-    const char *seqs[] = {"user", "session", "config", "batch", "snapshot", "alert"};
-    for (int i = 0; i < 6; i++) {
-        if (!cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(seq, seqs[i]))) {
-            cJSON_AddNumberToObject(seq, seqs[i], 1);
+    if (seq) {
+        const char *seqs[] = {"user", "session", "config", "batch", "snapshot", "alert"};
+        for (int i = 0; i < 6; i++) {
+            cJSON *si = cJSON_GetObjectItemCaseSensitive(seq, seqs[i]);
+            if (!cJSON_IsNumber(si) || !isfinite(si->valuedouble) || si->valuedouble < 1.0) {
+                cJSON_DeleteItemFromObjectCaseSensitive(seq, seqs[i]);
+                cJSON_AddNumberToObject(seq, seqs[i], 1);
+            }
         }
     }
 }
 
-static char *read_entire_file(const char *path) {
+static char *read_entire_file(const char *path, int *out_errno) {
+    if (out_errno) *out_errno = 0;
     FILE *fp = fopen(path, "rb");
-    if (!fp) return NULL;
-    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return NULL; }
+    if (!fp) {
+        if (out_errno) *out_errno = errno;
+        return NULL;
+    }
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        if (out_errno) *out_errno = errno;
+        fclose(fp);
+        return NULL;
+    }
     long sz = ftell(fp);
-    if (sz < 0 || sz > 64 * 1024 * 1024) { fclose(fp); return NULL; }
+    if (sz < 0 || sz > 64 * 1024 * 1024) {
+        if (out_errno) *out_errno = EFBIG;
+        fclose(fp);
+        return NULL;
+    }
     rewind(fp);
     char *buf = (char *)malloc((size_t)sz + 1);
-    if (!buf) { fclose(fp); return NULL; }
+    if (!buf) {
+        if (out_errno) *out_errno = ENOMEM;
+        fclose(fp);
+        return NULL;
+    }
     size_t nr = fread(buf, 1, (size_t)sz, fp);
     buf[nr] = '\0';
     fclose(fp);
@@ -71,17 +99,29 @@ static char *read_entire_file(const char *path) {
 }
 
 bool cs_save_db_locked(struct cs_store *s) {
-    if (!s || s->memory_only || !s->db_path[0]) return false;
+    if (!s || s->memory_only || !s->db_path[0] || !s->db) return false;
     char *printed = cJSON_PrintUnformatted(s->db);
-    if (!printed) return false;
-    char tmp_path[544];
-    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.%ld", s->db_path, (long)getpid());
+    if (!printed) {
+        CS_LOGE("STORE", "Failed to serialize DB JSON (OOM)");
+        return false;
+    }
+    char tmp_path[560];
+    int pn = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.%ld", s->db_path, (long)getpid());
+    if (pn < 0 || (size_t)pn >= sizeof(tmp_path)) {
+        free(printed);
+        CS_LOGE("STORE", "DB path too long for temp write: %s", s->db_path);
+        return false;
+    }
     FILE *fp = fopen(tmp_path, "wb");
     if (!fp) {
         int err = errno;
         free(printed);
         if (err == EROFS || err == EACCES || err == EPERM || err == ENOENT) {
             s->memory_only = true;
+            CS_LOGW("STORE", "Cannot write DB %s (%s); switching to memoryOnly mode",
+                    s->db_path, strerror(err));
+        } else {
+            CS_LOGE("STORE", "Failed opening temp DB %s (%s)", tmp_path, strerror(err));
         }
         return false;
     }
@@ -90,9 +130,25 @@ bool cs_save_db_locked(struct cs_store *s) {
     int ferr = ferror(fp);
     int flush_rc = fflush(fp);
     int close_rc = fclose(fp);
+    int wr_err = errno;
     free(printed);
-    if (nw != len || ferr != 0 || flush_rc != 0 || close_rc != 0 || rename(tmp_path, s->db_path) != 0) {
+    if (nw != len || ferr != 0 || flush_rc != 0 || close_rc != 0) {
         unlink(tmp_path);
+        CS_LOGE("STORE", "Failed writing temp DB %s (wrote %zu/%zu, err=%s)",
+                tmp_path, nw, len, strerror(wr_err));
+        return false;
+    }
+    if (rename(tmp_path, s->db_path) != 0) {
+        int rerr = errno;
+        unlink(tmp_path);
+        if (rerr == EROFS || rerr == EACCES || rerr == EPERM) {
+            s->memory_only = true;
+            CS_LOGW("STORE", "Cannot replace DB %s (%s); switching to memoryOnly mode",
+                    s->db_path, strerror(rerr));
+        } else {
+            CS_LOGE("STORE", "Failed renaming %s -> %s (%s)",
+                    tmp_path, s->db_path, strerror(rerr));
+        }
         return false;
     }
     return true;
@@ -104,19 +160,38 @@ cs_store_t *cs_store_create(const char *db_path) {
     pthread_mutex_init(&s->lock, NULL);
     cs_strlcpy(s->db_path, (db_path && db_path[0]) ? db_path : "chicksight-db.json", sizeof(s->db_path));
 
-    char *raw = read_entire_file(s->db_path);
+    int read_err = 0;
+    char *raw = read_entire_file(s->db_path, &read_err);
     if (raw) {
         s->db = cJSON_Parse(raw);
+        if (!s->db || !cJSON_IsObject(s->db)) {
+            CS_LOGE("STORE", "Corrupt or invalid JSON DB at %s; reinitializing fresh DB", s->db_path);
+        }
         free(raw);
+    } else if (read_err != ENOENT) {
+        CS_LOGW("STORE", "Could not read existing DB %s (%s)", s->db_path, strerror(read_err));
     }
+
     if (!s->db || !cJSON_IsObject(s->db)) {
         cJSON_Delete(s->db);
         s->db = create_empty_db();
+        if (!s->db) {
+            pthread_mutex_destroy(&s->lock);
+            free(s);
+            return NULL;
+        }
         if (!cs_save_db_locked(s)) {
             s->memory_only = true;
+            CS_LOGW("STORE", "Store initialized in memoryOnly mode (path=%s)", s->db_path);
+        } else {
+            CS_LOGI("STORE", "Created new DB at %s", s->db_path);
         }
     } else {
         ensure_db_shape(s->db);
+        int nu = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(s->db, "users"));
+        int nb = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(s->db, "batches"));
+        int ns = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(s->db, "detectionSnapshots"));
+        CS_LOGI("STORE", "Loaded DB %s (users=%d batches=%d snapshots=%d)", s->db_path, nu, nb, ns);
     }
     return s;
 }
@@ -145,10 +220,21 @@ bool cs_store_is_memory_only(cs_store_t *store) {
 }
 
 int cs_next_seq_locked(struct cs_store *s, const char *key) {
+    if (!s || !s->db || !key) return 1;
     cJSON *seq = cJSON_GetObjectItemCaseSensitive(s->db, "seq");
+    if (!cJSON_IsObject(seq)) {
+        cJSON_DeleteItemFromObjectCaseSensitive(s->db, "seq");
+        seq = cJSON_AddObjectToObject(s->db, "seq");
+        if (!seq) return 1;
+    }
     cJSON *item = cJSON_GetObjectItemCaseSensitive(seq, key);
-    int cur = cJSON_IsNumber(item) ? (int)item->valuedouble : 1;
-    cJSON_SetNumberHelper(item ? item : cJSON_AddNumberToObject(seq, key, cur + 1), cur + 1);
+    int cur = (cJSON_IsNumber(item) && isfinite(item->valuedouble)) ? (int)item->valuedouble : 1;
+    if (cur < 1 || cur > 2000000000) cur = 1;
+    if (item) {
+        cJSON_SetNumberHelper(item, cur + 1);
+    } else {
+        cJSON_AddNumberToObject(seq, key, cur + 1);
+    }
     return cur;
 }
 
@@ -184,8 +270,10 @@ static bool is_valid_email(const char *email) {
 }
 
 static void prune_expired_sessions_locked(struct cs_store *s) {
+    if (!s || !s->db) return;
     int64_t now_ms = cs_now_ms();
     cJSON *sessions = cJSON_GetObjectItemCaseSensitive(s->db, "sessions");
+    if (!cJSON_IsArray(sessions)) return;
     for (int i = cJSON_GetArraySize(sessions) - 1; i >= 0; i--) {
         cJSON *sess = cJSON_GetArrayItem(sessions, i);
         cJSON *exp = cJSON_GetObjectItemCaseSensitive(sess, "expiresAt");
@@ -193,6 +281,9 @@ static void prune_expired_sessions_locked(struct cs_store *s) {
         if (!cJSON_IsString(exp) || !cs_parse_iso_ms(exp->valuestring, &exp_ms) || exp_ms <= now_ms) {
             cJSON_DeleteItemFromArray(sessions, i);
         }
+    }
+    while (cJSON_GetArraySize(sessions) > 64) {
+        cJSON_DeleteItemFromArray(sessions, 0);
     }
 }
 
@@ -269,14 +360,16 @@ cJSON *cs_get_or_create_cam_cfg_locked(struct cs_store *s, int user_id, bool *ou
 
 static char *make_err_json(const char *msg) {
     cJSON *o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "error", msg);
+    if (!o) return strdup("{\"error\":\"Kesalahan memori\"}");
+    cJSON_AddStringToObject(o, "error", msg ? msg : "Kesalahan internal");
     char *s = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
-    return s;
+    return s ? s : strdup("{\"error\":\"Kesalahan memori\"}");
 }
 
 static cJSON *user_public_json(const cJSON *u) {
     cJSON *o = cJSON_CreateObject();
+    if (!o) return NULL;
     cJSON_AddNumberToObject(o, "id", cs_jint(u, "id", 0));
     cJSON_AddStringToObject(o, "email", cs_jstr(u, "email", ""));
     cJSON_AddStringToObject(o, "name", cs_jstr(u, "name", ""));
@@ -285,6 +378,11 @@ static cJSON *user_public_json(const cJSON *u) {
 }
 
 void cs_store_auth_status(cs_store_t *store, bool *out_has_users, int *out_user_count) {
+    if (!store) {
+        if (out_has_users) *out_has_users = false;
+        if (out_user_count) *out_user_count = 0;
+        return;
+    }
     pthread_mutex_lock(&store->lock);
     int n = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(store->db, "users"));
     pthread_mutex_unlock(&store->lock);
@@ -294,6 +392,9 @@ void cs_store_auth_status(cs_store_t *store, bool *out_has_users, int *out_user_
 
 int cs_store_register(cs_store_t *store, const char *name, const char *email,
                       const char *password, char **out_json, char **out_err) {
+    if (out_json) *out_json = NULL;
+    if (out_err) *out_err = NULL;
+    if (!store || !out_json || !out_err) return 500;
     char clean_email[128], clean_name[96];
     trim_str_copy(email, clean_email, sizeof(clean_email), 120, true);
     trim_str_copy(name, clean_name, sizeof(clean_name), 80, false);
@@ -337,6 +438,18 @@ int cs_store_register(cs_store_t *store, const char *name, const char *email,
     cs_iso_utc_offset(30LL * 86400LL, exp_iso, sizeof(exp_iso));
 
     cJSON *user_obj = cJSON_CreateObject();
+    cJSON *sess = cJSON_CreateObject();
+    cJSON *resp = cJSON_CreateObject();
+    cJSON *pub = user_public_json(user_obj);
+    if (!user_obj || !sess || !resp || !pub) {
+        cJSON_Delete(user_obj);
+        cJSON_Delete(sess);
+        cJSON_Delete(resp);
+        cJSON_Delete(pub);
+        pthread_mutex_unlock(&store->lock);
+        *out_err = make_err_json("Memori tidak cukup");
+        return 500;
+    }
     cJSON_AddNumberToObject(user_obj, "id", user_id);
     cJSON_AddStringToObject(user_obj, "email", clean_email);
     cJSON_AddStringToObject(user_obj, "name", clean_name);
@@ -351,7 +464,6 @@ int cs_store_register(cs_store_t *store, const char *name, const char *email,
     char raw_token[65], token_hash[65];
     cs_random_hex(32, raw_token, sizeof(raw_token));
     cs_sha256_hex(raw_token, token_hash);
-    cJSON *sess = cJSON_CreateObject();
     cJSON_AddNumberToObject(sess, "id", cs_next_seq_locked(store, "session"));
     cJSON_AddNumberToObject(sess, "userId", user_id);
     cJSON_AddStringToObject(sess, "tokenHash", token_hash);
@@ -360,17 +472,26 @@ int cs_store_register(cs_store_t *store, const char *name, const char *email,
     cJSON_AddItemToArray(cJSON_GetObjectItemCaseSensitive(store->db, "sessions"), sess);
 
     cs_save_db_locked(store);
-    cJSON *resp = cJSON_CreateObject();
+    cJSON_Delete(pub);
+    pub = user_public_json(user_obj);
     cJSON_AddStringToObject(resp, "token", raw_token);
-    cJSON_AddItemToObject(resp, "user", user_public_json(user_obj));
+    cJSON_AddItemToObject(resp, "user", pub);
     *out_json = cJSON_PrintUnformatted(resp);
     cJSON_Delete(resp);
     pthread_mutex_unlock(&store->lock);
+    CS_LOGI("AUTH", "Registered user id=%d role=%s", user_id, role);
+    if (!*out_json) {
+        *out_err = make_err_json("Memori tidak cukup");
+        return 500;
+    }
     return 201;
 }
 
 int cs_store_login(cs_store_t *store, const char *email, const char *password,
                    char **out_json, char **out_err) {
+    if (out_json) *out_json = NULL;
+    if (out_err) *out_err = NULL;
+    if (!store || !out_json || !out_err) return 500;
     char clean_email[128];
     trim_str_copy(email, clean_email, sizeof(clean_email), 120, true);
     if (!clean_email[0] || !password || !password[0]) {
@@ -391,6 +512,7 @@ int cs_store_login(cs_store_t *store, const char *email, const char *password,
     cJSON *ph = found ? cJSON_GetObjectItemCaseSensitive(found, "passwordHash") : NULL;
     if (!found || !cJSON_IsString(ph) || !cs_verify_password(password, ph->valuestring)) {
         pthread_mutex_unlock(&store->lock);
+        CS_LOGW("AUTH", "Rejected login attempt (invalid credentials)");
         *out_err = make_err_json("Email atau kata sandi salah");
         return 401;
     }
@@ -410,6 +532,16 @@ int cs_store_login(cs_store_t *store, const char *email, const char *password,
     cs_iso_utc_offset(30LL * 86400LL, exp_iso, sizeof(exp_iso));
 
     cJSON *sess = cJSON_CreateObject();
+    cJSON *resp = cJSON_CreateObject();
+    cJSON *pub = user_public_json(found);
+    if (!sess || !resp || !pub) {
+        cJSON_Delete(sess);
+        cJSON_Delete(resp);
+        cJSON_Delete(pub);
+        pthread_mutex_unlock(&store->lock);
+        *out_err = make_err_json("Memori tidak cukup");
+        return 500;
+    }
     cJSON_AddNumberToObject(sess, "id", cs_next_seq_locked(store, "session"));
     cJSON_AddNumberToObject(sess, "userId", user_id);
     cJSON_AddStringToObject(sess, "tokenHash", token_hash);
@@ -418,24 +550,33 @@ int cs_store_login(cs_store_t *store, const char *email, const char *password,
     cJSON_AddItemToArray(cJSON_GetObjectItemCaseSensitive(store->db, "sessions"), sess);
     cs_save_db_locked(store);
 
-    cJSON *resp = cJSON_CreateObject();
     cJSON_AddStringToObject(resp, "token", raw_token);
-    cJSON_AddItemToObject(resp, "user", user_public_json(found));
+    cJSON_AddItemToObject(resp, "user", pub);
     *out_json = cJSON_PrintUnformatted(resp);
     cJSON_Delete(resp);
     pthread_mutex_unlock(&store->lock);
+    CS_LOGI("AUTH", "Login success user_id=%d", user_id);
+    if (!*out_json) {
+        *out_err = make_err_json("Memori tidak cukup");
+        return 500;
+    }
     return 200;
 }
 
 int cs_store_logout(cs_store_t *store, const char *bearer_token,
                     char **out_json, char **out_err) {
+    if (out_json) *out_json = NULL;
+    if (out_err) *out_err = NULL;
+    if (!store || !out_json || !out_err) return 500;
     pthread_mutex_lock(&store->lock);
     char th[65];
-    if (!cs_auth_user_locked(store, bearer_token, th, sizeof(th))) {
+    cJSON *u = cs_auth_user_locked(store, bearer_token, th, sizeof(th));
+    if (!u) {
         pthread_mutex_unlock(&store->lock);
         *out_err = make_err_json("Sesi tidak valid");
         return 401;
     }
+    int uid = cs_jint(u, "id", 0);
     cJSON *sessions = cJSON_GetObjectItemCaseSensitive(store->db, "sessions");
     for (int i = cJSON_GetArraySize(sessions) - 1; i >= 0; i--) {
         cJSON *s = cJSON_GetArrayItem(sessions, i);
@@ -446,6 +587,7 @@ int cs_store_logout(cs_store_t *store, const char *bearer_token,
     }
     cs_save_db_locked(store);
     pthread_mutex_unlock(&store->lock);
+    CS_LOGI("AUTH", "Logout user_id=%d", uid);
     *out_json = strdup("{\"ok\":true}");
     return 200;
 }
@@ -569,6 +711,11 @@ int cs_store_update_camera(cs_store_t *store, const char *token, const cJSON *bo
     cs_save_db_locked(store);
     *out_json = cJSON_PrintUnformatted(cfg);
     pthread_mutex_unlock(&store->lock);
+    CS_LOGI("CAMERA", "Updated config user_id=%d", uid);
+    if (!*out_json) {
+        *out_json = make_err_json("Memori tidak cukup");
+        return 500;
+    }
     return 200;
 }
 
@@ -632,6 +779,7 @@ int cs_store_pair_camera(cs_store_t *store, const char *token, const char *devic
     cs_save_db_locked(store);
     *out_json = cJSON_PrintUnformatted(cfg);
     pthread_mutex_unlock(&store->lock);
+    CS_LOGI("CAMERA", "Paired deviceId=%s user_id=%d", device_id, uid);
     return 200;
 }
 
@@ -673,6 +821,12 @@ int cs_store_list_batches(cs_store_t *store, const char *token, char **out_json)
     }
     if (cnt > 1) qsort(items, (size_t)cnt, sizeof(cJSON *), cmp_batch_desc);
     cJSON *arr = cJSON_CreateArray();
+    if (!arr) {
+        free(items);
+        pthread_mutex_unlock(&store->lock);
+        *out_json = make_err_json("Memori tidak cukup");
+        return 500;
+    }
     for (int i = 0; i < cnt && i < 100; i++) cJSON_AddItemToArray(arr, cJSON_Duplicate(items[i], true));
     free(items);
     *out_json = cJSON_PrintUnformatted(arr);
@@ -735,8 +889,14 @@ int cs_store_create_batch(cs_store_t *store, const char *token, const cJSON *bod
         }
     }
 
+    int batch_id = cs_next_seq_locked(store, "batch");
     cJSON *created = cJSON_CreateObject();
-    cJSON_AddNumberToObject(created, "id", cs_next_seq_locked(store, "batch"));
+    if (!created) {
+        pthread_mutex_unlock(&store->lock);
+        *out_json = make_err_json("Memori tidak cukup");
+        return 500;
+    }
+    cJSON_AddNumberToObject(created, "id", batch_id);
     cJSON_AddNumberToObject(created, "userId", uid);
     cJSON_AddStringToObject(created, "batchCode", code);
     cJSON_AddStringToObject(created, "hatcherySource", source);
@@ -753,6 +913,7 @@ int cs_store_create_batch(cs_store_t *store, const char *token, const cJSON *bod
     cs_save_db_locked(store);
     *out_json = cJSON_PrintUnformatted(created);
     pthread_mutex_unlock(&store->lock);
+    CS_LOGI("BATCH", "Created batch id=%d user_id=%d target=%d code=%s", batch_id, uid, target, code);
     return 201;
 }
 
@@ -769,7 +930,12 @@ int cs_store_update_batch(cs_store_t *store, const char *token, int batch_id,
         *out_err = make_err_json("Autentikasi diperlukan");
         return 401;
     }
-    int uid = (int)cJSON_GetObjectItemCaseSensitive(u, "id")->valuedouble;
+    int uid = cs_jint(u, "id", 0);
+    if (uid <= 0) {
+        pthread_mutex_unlock(&store->lock);
+        *out_err = make_err_json("Data pengguna tidak valid");
+        return 500;
+    }
     cJSON *batches = cJSON_GetObjectItemCaseSensitive(store->db, "batches");
     cJSON *found = NULL, *b = NULL;
     cJSON_ArrayForEach(b, batches) {
@@ -834,6 +1000,7 @@ int cs_store_update_batch(cs_store_t *store, const char *token, int batch_id,
     cs_save_db_locked(store);
     *out_json = cJSON_PrintUnformatted(found);
     pthread_mutex_unlock(&store->lock);
+    CS_LOGI("BATCH", "Updated batch id=%d user_id=%d", batch_id, uid);
     return 200;
 }
 
@@ -850,8 +1017,14 @@ int cs_store_delete_batch(cs_store_t *store, const char *token, int batch_id,
         *out_err = make_err_json("Autentikasi diperlukan");
         return 401;
     }
-    int uid = (int)cJSON_GetObjectItemCaseSensitive(u, "id")->valuedouble;
+    int uid = cs_jint(u, "id", 0);
+    if (uid <= 0) {
+        pthread_mutex_unlock(&store->lock);
+        *out_err = make_err_json("Data pengguna tidak valid");
+        return 500;
+    }
     cJSON *batches = cJSON_GetObjectItemCaseSensitive(store->db, "batches");
+    int deleted = 0;
     for (int i = cJSON_GetArraySize(batches) - 1; i >= 0; i--) {
         cJSON *b = cJSON_GetArrayItem(batches, i);
         cJSON *bid = cJSON_GetObjectItemCaseSensitive(b, "id");
@@ -859,11 +1032,13 @@ int cs_store_delete_batch(cs_store_t *store, const char *token, int batch_id,
         if (cJSON_IsNumber(bid) && (int)bid->valuedouble == batch_id &&
             cJSON_IsNumber(buid) && (int)buid->valuedouble == uid) {
             cJSON_DeleteItemFromArray(batches, i);
+            deleted++;
         }
     }
     cs_clear_batch_tracks_locked(store, uid, batch_id);
     cs_save_db_locked(store);
     pthread_mutex_unlock(&store->lock);
+    CS_LOGI("BATCH", "Deleted batch id=%d user_id=%d removed=%d", batch_id, uid, deleted);
     *out_json = strdup("{\"ok\":true}");
     return 200;
 }
@@ -894,11 +1069,21 @@ int cs_store_list_snapshots(cs_store_t *store, const char *token, int limit, cha
     }
     if (cnt > 1) qsort(items, (size_t)cnt, sizeof(cJSON *), cmp_snap_desc);
     cJSON *arr = cJSON_CreateArray();
+    if (!arr) {
+        free(items);
+        pthread_mutex_unlock(&store->lock);
+        *out_json = make_err_json("Memori tidak cukup");
+        return 500;
+    }
     for (int i = 0; i < cnt && i < limit; i++) cJSON_AddItemToArray(arr, cJSON_Duplicate(items[i], true));
     free(items);
     *out_json = cJSON_PrintUnformatted(arr);
     cJSON_Delete(arr);
     pthread_mutex_unlock(&store->lock);
+    if (!*out_json) {
+        *out_json = make_err_json("Memori tidak cukup");
+        return 500;
+    }
     return 200;
 }
 
@@ -1051,11 +1236,21 @@ int cs_store_list_alerts(cs_store_t *store, const char *token, char **out_json) 
     }
     if (cnt > 1) qsort(items, (size_t)cnt, sizeof(cJSON *), cmp_alert_desc);
     cJSON *arr = cJSON_CreateArray();
+    if (!arr) {
+        free(items);
+        pthread_mutex_unlock(&store->lock);
+        *out_json = make_err_json("Memori tidak cukup");
+        return 500;
+    }
     for (int i = 0; i < cnt && i < 30; i++) cJSON_AddItemToArray(arr, cJSON_Duplicate(items[i], true));
     free(items);
     *out_json = cJSON_PrintUnformatted(arr);
     cJSON_Delete(arr);
     pthread_mutex_unlock(&store->lock);
+    if (!*out_json) {
+        *out_json = make_err_json("Memori tidak cukup");
+        return 500;
+    }
     return 200;
 }
 
@@ -1197,6 +1392,14 @@ int cs_store_get_dashboard(cs_store_t *store, const char *token, char **out_json
     }
 
     cJSON *dash = cJSON_CreateObject();
+    if (!dash) {
+        free(u_batches);
+        free(u_snaps);
+        free(u_alerts);
+        pthread_mutex_unlock(&store->lock);
+        *out_json = make_err_json("Memori tidak cukup");
+        return 500;
+    }
     cJSON_AddItemToObject(dash, "cameraConfig", cJSON_Duplicate(cfg, true));
     cJSON_AddItemToObject(dash, "activeBatch", active_batch ? cJSON_Duplicate(active_batch, true) : cJSON_CreateNull());
     cJSON_AddItemToObject(dash, "latestSnapshot", lim_snaps > 0 ? cJSON_Duplicate(u_snaps[0], true) : cJSON_CreateNull());
@@ -1204,20 +1407,25 @@ int cs_store_get_dashboard(cs_store_t *store, const char *token, char **out_json
     cJSON_AddNumberToObject(dash, "todayTotalCounted", today_total);
 
     cJSON *trend = cJSON_AddArrayToObject(dash, "dailyTrend");
-    for (int d = 0; d < 7; d++) {
-        cJSON *item = cJSON_CreateObject();
-        cJSON_AddStringToObject(item, "date", day_keys[d]);
-        cJSON_AddStringToObject(item, "label", day_labels[d]);
-        cJSON_AddNumberToObject(item, "total", day_total[d]);
-        cJSON_AddNumberToObject(item, "batches", day_batches[d]);
-        cJSON_AddNumberToObject(item, "samples", day_samples[d]);
-        cJSON_AddItemToArray(trend, item);
+    if (trend) {
+        for (int d = 0; d < 7; d++) {
+            cJSON *item = cJSON_CreateObject();
+            if (!item) continue;
+            cJSON_AddStringToObject(item, "date", day_keys[d]);
+            cJSON_AddStringToObject(item, "label", day_labels[d]);
+            cJSON_AddNumberToObject(item, "total", day_total[d]);
+            cJSON_AddNumberToObject(item, "batches", day_batches[d]);
+            cJSON_AddNumberToObject(item, "samples", day_samples[d]);
+            cJSON_AddItemToArray(trend, item);
+        }
     }
 
     int recent_n = lim_snaps < 24 ? lim_snaps : 24;
     cJSON *recent = cJSON_AddArrayToObject(dash, "recentSnapshots");
-    for (int i = recent_n - 1; i >= 0; i--) {
-        cJSON_AddItemToArray(recent, cJSON_Duplicate(u_snaps[i], true));
+    if (recent) {
+        for (int i = recent_n - 1; i >= 0; i--) {
+            cJSON_AddItemToArray(recent, cJSON_Duplicate(u_snaps[i], true));
+        }
     }
 
     int unread = 0;
@@ -1225,7 +1433,7 @@ int cs_store_get_dashboard(cs_store_t *store, const char *token, char **out_json
     for (int i = 0; i < lim_alerts; i++) {
         cJSON *ir = cJSON_GetObjectItemCaseSensitive(u_alerts[i], "isRead");
         if (!cJSON_IsTrue(ir)) unread++;
-        cJSON_AddItemToArray(alerts_out, cJSON_Duplicate(u_alerts[i], true));
+        if (alerts_out) cJSON_AddItemToArray(alerts_out, cJSON_Duplicate(u_alerts[i], true));
     }
     cJSON_AddNumberToObject(dash, "unreadAlertsCount", unread);
 
@@ -1236,6 +1444,10 @@ int cs_store_get_dashboard(cs_store_t *store, const char *token, char **out_json
     *out_json = cJSON_PrintUnformatted(dash);
     cJSON_Delete(dash);
     pthread_mutex_unlock(&store->lock);
+    if (!*out_json) {
+        *out_json = make_err_json("Memori tidak cukup");
+        return 500;
+    }
     return 200;
 }
 
@@ -1261,6 +1473,11 @@ int cs_store_build_ai_context(cs_store_t *store, const char *token, const cJSON 
         }
     }
     cJSON *summary = cJSON_CreateObject();
+    if (!summary) {
+        pthread_mutex_unlock(&store->lock);
+        *out_err = make_err_json("Memori tidak cukup");
+        return 500;
+    }
     cJSON_AddStringToObject(summary, "camera", cs_jstr(cfg, "name", "Kamera Prosotan 01"));
     cJSON_AddStringToObject(summary, "lineOrientation", cs_jstr(cfg, "lineOrientation", "horizontal"));
     cJSON_AddNumberToObject(summary, "linePosition", cs_jdbl(cfg, "linePosition", 0.55));
@@ -1274,10 +1491,11 @@ int cs_store_build_ai_context(cs_store_t *store, const char *token, const cJSON 
     cJSON *snaps = cJSON_GetObjectItemCaseSensitive(store->db, "detectionSnapshots");
     cJSON *recent = cJSON_AddArrayToObject(summary, "recentSnapshots");
     int collected = 0;
-    for (int i = cJSON_GetArraySize(snaps) - 1; i >= 0 && collected < 10; i--) {
+    for (int i = cJSON_GetArraySize(snaps) - 1; i >= 0 && collected < 10 && recent; i--) {
         cJSON *s = cJSON_GetArrayItem(snaps, i);
         if (cs_jint(s, "userId", -1) == uid) {
             cJSON *item = cJSON_CreateObject();
+            if (!item) continue;
             cJSON_AddStringToObject(item, "recordedAt", cs_jstr(s, "recordedAt", ""));
             cJSON_AddNumberToObject(item, "totalCount", cs_jint(s, "totalCount", 0));
             cJSON_AddNumberToObject(item, "avgConfidence", cs_jdbl(s, "avgConfidence", 0.0));
@@ -1289,5 +1507,9 @@ int cs_store_build_ai_context(cs_store_t *store, const char *token, const cJSON 
     *out_prompt_json = cJSON_Print(summary);
     cJSON_Delete(summary);
     pthread_mutex_unlock(&store->lock);
+    if (!*out_prompt_json) {
+        *out_err = make_err_json("Memori tidak cukup");
+        return 500;
+    }
     return 200;
 }

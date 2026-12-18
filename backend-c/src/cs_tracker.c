@@ -20,6 +20,19 @@ static double round1(double v) {
     return floor(v * 10.0 + 0.5) / 10.0;
 }
 
+static int safe_round_clamp(double v, int lo, int hi) {
+    if (!isfinite(v)) return lo;
+    if (v <= (double)lo) return lo;
+    if (v >= (double)hi) return hi;
+    return (int)llround(v);
+}
+
+static long long safe_llround(double v, long long defval) {
+    if (!isfinite(v)) return defval;
+    if (v < -1e15 || v > 1e15) return defval;
+    return llround(v);
+}
+
 cs_coord_format_t cs_parse_coord_format(const char *wire) {
     if (wire && strcmp(wire, "topleft") == 0) return CS_COORD_TOPLEFT;
     return CS_COORD_CENTER;
@@ -109,6 +122,11 @@ static void get_line_normal(const cs_counting_line_t *line, cs_line_direction_t 
 }
 
 double cs_signed_side_of_line(double px, double py, const cs_counting_line_t *line) {
+    if (!line || !isfinite(px) || !isfinite(py) ||
+        !isfinite(line->x1) || !isfinite(line->y1) ||
+        !isfinite(line->x2) || !isfinite(line->y2)) {
+        return 0.0;
+    }
     double dx = line->x2 - line->x1;
     double dy = line->y2 - line->y1;
     double raw = dx * (py - line->y1) - dy * (px - line->x1);
@@ -117,6 +135,11 @@ double cs_signed_side_of_line(double px, double py, const cs_counting_line_t *li
 
 double cs_signed_perp_distance(double px, double py, const cs_counting_line_t *line,
                                cs_line_direction_t dir) {
+    if (!line || !isfinite(px) || !isfinite(py) ||
+        !isfinite(line->x1) || !isfinite(line->y1) ||
+        !isfinite(line->x2) || !isfinite(line->y2)) {
+        return 0.0;
+    }
     double nx = 0.0, ny = 0.0;
     get_line_normal(line, dir, &nx, &ny);
     return (px - line->x1) * nx + (py - line->y1) * ny;
@@ -124,6 +147,12 @@ double cs_signed_perp_distance(double px, double py, const cs_counting_line_t *l
 
 bool cs_did_track_cross_line(double prev_x, double prev_y, double curr_x, double curr_y,
                              const cs_counting_line_t *line, cs_line_direction_t dir) {
+    if (!line || !isfinite(prev_x) || !isfinite(prev_y) ||
+        !isfinite(curr_x) || !isfinite(curr_y) ||
+        !isfinite(line->x1) || !isfinite(line->y1) ||
+        !isfinite(line->x2) || !isfinite(line->y2)) {
+        return false;
+    }
     double dx1 = curr_x - prev_x;
     double dy1 = curr_y - prev_y;
     double dx2 = line->x2 - line->x1;
@@ -138,7 +167,8 @@ bool cs_did_track_cross_line(double prev_x, double prev_y, double curr_x, double
     double ry = line->y1 - prev_y;
     double t = (rx * dy2 - ry * dx2) / denom;
     double u = (rx * dy1 - ry * dx1) / denom;
-    return t >= -0.001 && t <= 1.001 && u >= -0.05 && u <= 1.05;
+    return isfinite(t) && isfinite(u) &&
+           t >= -0.001 && t <= 1.001 && u >= -0.05 && u <= 1.05;
 }
 
 static const cJSON *get_field2(const cJSON *primary, const cJSON *fallback, const char *key) {
@@ -191,23 +221,20 @@ static void parse_node_counts(const cJSON *data, const cJSON *root, cs_parsed_fr
     if (!raw) raw = get_field2(data, root, "count");
     if (!raw) return;
     if (cJSON_IsNumber(raw)) {
-        int val = (int)llround(raw->valuedouble);
-        out->node_counts[0] = val < 0 ? 0 : val;
+        out->node_counts[0] = safe_round_clamp(raw->valuedouble, 0, 10000000);
         out->node_counts_len = 1;
     } else if (cJSON_IsArray(raw)) {
         int n = cJSON_GetArraySize(raw);
         for (int i = 0; i < n && out->node_counts_len < CS_MAX_NODE_COUNTS; i++) {
             const cJSON *e = cJSON_GetArrayItem(raw, i);
             if (cJSON_IsNumber(e)) {
-                int v = (int)llround(e->valuedouble);
-                out->node_counts[out->node_counts_len++] = v < 0 ? 0 : v;
+                out->node_counts[out->node_counts_len++] = safe_round_clamp(e->valuedouble, 0, 10000000);
             } else if (cJSON_IsArray(e)) {
                 int sn = cJSON_GetArraySize(e);
                 for (int j = 0; j < sn && out->node_counts_len < CS_MAX_NODE_COUNTS; j++) {
                     const cJSON *se = cJSON_GetArrayItem(e, j);
                     if (cJSON_IsNumber(se)) {
-                        int v = (int)llround(se->valuedouble);
-                        out->node_counts[out->node_counts_len++] = v < 0 ? 0 : v;
+                        out->node_counts[out->node_counts_len++] = safe_round_clamp(se->valuedouble, 0, 10000000);
                     }
                 }
             }
@@ -228,13 +255,13 @@ bool cs_parse_detection_json(const cJSON *root, double confidence_threshold,
     const cJSON *res_arr = get_field2(data, root, "resolution");
     int fw = 640, fh = 480;
     if (cJSON_IsArray(res_arr) && cJSON_GetArraySize(res_arr) >= 2) {
-        fw = (int)json_num_or(cJSON_GetArrayItem(res_arr, 0), 640.0);
-        fh = (int)json_num_or(cJSON_GetArrayItem(res_arr, 1), 480.0);
+        fw = safe_round_clamp(json_num_or(cJSON_GetArrayItem(res_arr, 0), 640.0), 1, 16384);
+        fh = safe_round_clamp(json_num_or(cJSON_GetArrayItem(res_arr, 1), 480.0), 1, 16384);
     } else {
         const cJSON *jw = get_field2(data, root, "width");
         const cJSON *jh = get_field2(data, root, "height");
-        if (cJSON_IsNumber(jw)) fw = (int)jw->valuedouble;
-        if (cJSON_IsNumber(jh)) fh = (int)jh->valuedouble;
+        if (cJSON_IsNumber(jw)) fw = safe_round_clamp(jw->valuedouble, 1, 16384);
+        if (cJSON_IsNumber(jh)) fh = safe_round_clamp(jh->valuedouble, 1, 16384);
     }
     if (fw <= 0) fw = 640;
     if (fh <= 0) fh = 480;
@@ -253,15 +280,20 @@ bool cs_parse_detection_json(const cJSON *root, double confidence_threshold,
     else if ((cJSON_IsArray(cand = cJSON_GetObjectItemCaseSensitive(data, "segments")) && cJSON_GetArraySize(cand) > 0) ||
              (cJSON_IsArray(cand = cJSON_GetObjectItemCaseSensitive(data, "keypoints")) && cJSON_GetArraySize(cand) > 0)) {
         temp_unwrapped = cJSON_CreateArray();
-        int sn = cJSON_GetArraySize(cand);
-        for (int i = 0; i < sn; i++) {
-            const cJSON *entry = cJSON_GetArrayItem(cand, i);
-            if (cJSON_IsArray(entry) && cJSON_GetArraySize(entry) > 0) {
-                const cJSON *box0 = cJSON_GetArrayItem(entry, 0);
-                if (box0) cJSON_AddItemToArray(temp_unwrapped, cJSON_Duplicate(box0, true));
+        if (temp_unwrapped) {
+            int sn = cJSON_GetArraySize(cand);
+            for (int i = 0; i < sn; i++) {
+                const cJSON *entry = cJSON_GetArrayItem(cand, i);
+                if (cJSON_IsArray(entry) && cJSON_GetArraySize(entry) > 0) {
+                    const cJSON *box0 = cJSON_GetArrayItem(entry, 0);
+                    if (box0) {
+                        cJSON *dup = cJSON_Duplicate(box0, true);
+                        if (dup) cJSON_AddItemToArray(temp_unwrapped, dup);
+                    }
+                }
             }
+            raw_list = temp_unwrapped;
         }
-        raw_list = temp_unwrapped;
     } else if (cJSON_IsArray(cand = cJSON_GetObjectItemCaseSensitive(root, "boxes"))) raw_list = cand;
     else if (cJSON_IsArray(cand = cJSON_GetObjectItemCaseSensitive(root, "detections"))) raw_list = cand;
 
@@ -349,13 +381,15 @@ bool cs_parse_detection_json(const cJSON *root, double confidence_threshold,
             } else if (cJSON_GetArraySize(it) > 5) {
                 const cJSON *cls = cJSON_GetArrayItem(it, 5);
                 if (cJSON_IsString(cls) && cls->valuestring) cs_strlcpy(label, cls->valuestring, sizeof(label));
-                else if (cJSON_IsNumber(cls)) snprintf(label, sizeof(label), "DOC-%d", (int)cls->valuedouble);
+                else if (cJSON_IsNumber(cls) && isfinite(cls->valuedouble)) {
+                    snprintf(label, sizeof(label), "DOC-%d", safe_round_clamp(cls->valuedouble, -10000, 10000));
+                }
             }
             const cJSON *tr = cJSON_IsArray(tracks_arr) ? cJSON_GetArrayItem(tracks_arr, i) : NULL;
             if (cJSON_IsString(tr) && tr->valuestring) {
                 has_tid = true; cs_strlcpy(tid, tr->valuestring, sizeof(tid));
-            } else if (cJSON_IsNumber(tr)) {
-                has_tid = true; snprintf(tid, sizeof(tid), "%lld", (long long)llround(tr->valuedouble));
+            } else if (cJSON_IsNumber(tr) && isfinite(tr->valuedouble)) {
+                has_tid = true; snprintf(tid, sizeof(tid), "%lld", safe_llround(tr->valuedouble, 0));
             }
         } else if (cJSON_IsObject(it)) {
             const cJSON *jx = cJSON_GetObjectItemCaseSensitive(it, "x");
@@ -396,14 +430,14 @@ bool cs_parse_detection_json(const cJSON *root, double confidence_threshold,
             const cJSON *jt = cJSON_GetObjectItemCaseSensitive(it, "trackId");
             if (cJSON_IsString(jt) && jt->valuestring) {
                 has_tid = true; cs_strlcpy(tid, jt->valuestring, sizeof(tid));
-            } else if (cJSON_IsNumber(jt)) {
-                has_tid = true; snprintf(tid, sizeof(tid), "%lld", (long long)llround(jt->valuedouble));
+            } else if (cJSON_IsNumber(jt) && isfinite(jt->valuedouble)) {
+                has_tid = true; snprintf(tid, sizeof(tid), "%lld", safe_llround(jt->valuedouble, 0));
             } else if (cJSON_IsArray(tracks_arr)) {
                 const cJSON *tr = cJSON_GetArrayItem(tracks_arr, i);
                 if (cJSON_IsString(tr) && tr->valuestring) {
                     has_tid = true; cs_strlcpy(tid, tr->valuestring, sizeof(tid));
-                } else if (cJSON_IsNumber(tr)) {
-                    has_tid = true; snprintf(tid, sizeof(tid), "%lld", (long long)llround(tr->valuedouble));
+                } else if (cJSON_IsNumber(tr) && isfinite(tr->valuedouble)) {
+                    has_tid = true; snprintf(tid, sizeof(tid), "%lld", safe_llround(tr->valuedouble, 0));
                 }
             }
         } else {
@@ -489,11 +523,15 @@ void cs_finalize_native_boxes(cs_parsed_frame_t *frame, const cs_counting_line_t
 }
 
 cJSON *cs_parsed_frame_to_json(const cs_parsed_frame_t *frame, bool include_image) {
+    if (!frame) return NULL;
     cJSON *obj = cJSON_CreateObject();
+    if (!obj) return NULL;
     cJSON *boxes = cJSON_AddArrayToObject(obj, "boxes");
+    if (!boxes) { cJSON_Delete(obj); return NULL; }
     for (int i = 0; i < frame->boxes_count; i++) {
         const cs_detected_box_t *b = &frame->boxes[i];
         cJSON *jb = cJSON_CreateObject();
+        if (!jb) continue;
         cJSON_AddNumberToObject(jb, "x", b->x);
         cJSON_AddNumberToObject(jb, "y", b->y);
         cJSON_AddNumberToObject(jb, "w", b->w);
@@ -505,18 +543,23 @@ cJSON *cs_parsed_frame_to_json(const cs_parsed_frame_t *frame, bool include_imag
         cJSON_AddItemToArray(boxes, jb);
     }
     cJSON *lines = cJSON_AddArrayToObject(obj, "lines");
-    for (int i = 0; i < frame->lines_count; i++) {
-        cJSON *jl = cJSON_CreateObject();
-        cJSON_AddNumberToObject(jl, "x1", frame->lines[i].x1);
-        cJSON_AddNumberToObject(jl, "y1", frame->lines[i].y1);
-        cJSON_AddNumberToObject(jl, "x2", frame->lines[i].x2);
-        cJSON_AddNumberToObject(jl, "y2", frame->lines[i].y2);
-        cJSON_AddItemToArray(lines, jl);
+    if (lines) {
+        for (int i = 0; i < frame->lines_count; i++) {
+            cJSON *jl = cJSON_CreateObject();
+            if (!jl) continue;
+            cJSON_AddNumberToObject(jl, "x1", frame->lines[i].x1);
+            cJSON_AddNumberToObject(jl, "y1", frame->lines[i].y1);
+            cJSON_AddNumberToObject(jl, "x2", frame->lines[i].x2);
+            cJSON_AddNumberToObject(jl, "y2", frame->lines[i].y2);
+            cJSON_AddItemToArray(lines, jl);
+        }
     }
     if (frame->node_counts_len > 0) {
         cJSON *nc = cJSON_AddArrayToObject(obj, "nodeCounts");
-        for (int i = 0; i < frame->node_counts_len; i++) {
-            cJSON_AddItemToArray(nc, cJSON_CreateNumber(frame->node_counts[i]));
+        if (nc) {
+            for (int i = 0; i < frame->node_counts_len; i++) {
+                cJSON_AddItemToArray(nc, cJSON_CreateNumber(frame->node_counts[i]));
+            }
         }
     } else {
         cJSON_AddNullToObject(obj, "nodeCounts");

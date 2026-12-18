@@ -42,12 +42,12 @@ sh install.sh
 
 Yang dilakukan `install.sh`:
 1. Memastikan init script `init.d/S92chicksight` valid & tidak kosong, serta melakukan `mount -o remount,rw /` otomatis jika rootfs `/` berstatus *read-only*.
-2. Menghentikan & memindahkan sementara `/etc/init.d/S93sscma-supervisor`, `S91sscma-node`, dan `S03node-red` ke `/etc/init.d/disabled/` lalu memastikan prosesnya berhenti bersih agar port `1880`, `8090`, dan kamera tidak saling mengunci.
+2. Menghentikan & memindahkan sementara service pengganggu (`/etc/init.d/S93sscma-supervisor`, `S91sscma-node`, `S03node-red`, serta script `S*sscma*`/`S*node-red*` lainnya) ke `/etc/init.d/disabled/`, memverifikasi via `/proc/*/cmdline` bahwa **0 proses pengganggu** tersisa, dan memastikan port `1880` serta `8090` benar-benar bebas sebelum service baru dimulai.
 3. Menyalin binary ke `/opt/chicksight/bin/chicksight-backend`.
 4. Membuat direktori data persistensi pada partisi *read-write* `/userdata/chicksight/`.
 5. Membersihkan symlink terisolasi lama di `/opt/chicksight/lib/` sehingga binary memuat langsung library bawaan reCamera (`/mnt/system/lib`, `/mnt/system/usr/lib`, `/mnt/system/usr/lib/3rd`).
 6. Membuat `/opt/chicksight/chicksight.conf` dengan default `/userdata/Models/model.cvimodel` & `CHICKSIGHT_MODEL_TYPE="yolov11"` (konfigurasi lama tetap dipertahankan & path `/mnt/data/chicksight` dimigrasikan otomatis).
-7. Memasang `/etc/init.d/S92chicksight`, menjalankan layanan, lalu memeriksa `http://127.0.0.1:1880/api/health` dan port `1880`/`8090`.
+7. Memasang `/etc/init.d/S92chicksight`, menjalankan layanan, lalu **menunggu & memverifikasi hingga seluruh lapisan aktif penuh** (proses backend hidup, HTTP `:1880/api/health`, WebSocket `/ws/live`, WebSocket kamera `:8090` handshake `101`, model TPU termuat, serta stream kamera `capturedFrames > 0`) sebelum keluar. Gunakan `sh install.sh --allow-no-camera` bila menguji sementara tanpa sensor kamera.
 
 ---
 

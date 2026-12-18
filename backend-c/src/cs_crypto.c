@@ -1,6 +1,7 @@
 #include "cs_crypto.h"
 #include "cs_common.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +52,8 @@ static void sha256_transform(uint32_t state[8], const uint8_t block[64]) {
 }
 
 void cs_sha256_bytes(const uint8_t *data, size_t len, uint8_t out_hash[32]) {
+    if (!out_hash) return;
+    if (!data) len = 0;
     uint32_t state[8] = {
         0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
         0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U
@@ -131,6 +134,8 @@ static void sha1_transform(uint32_t state[5], const uint8_t block[64]) {
 }
 
 void cs_sha1_bytes(const uint8_t *data, size_t len, uint8_t out_hash[20]) {
+    if (!out_hash) return;
+    if (!data) len = 0;
     uint32_t state[5] = {
         0x67452301U, 0xefcdab89U, 0x98badcfeU, 0x10325476U, 0xc3d2e1f0U
     };
@@ -166,6 +171,10 @@ void cs_sha1_bytes(const uint8_t *data, size_t len, uint8_t out_hash[20]) {
 size_t cs_base64_encode(const uint8_t *src, size_t len, char *dst, size_t dst_cap) {
     static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     if (!dst || dst_cap == 0) return 0;
+    if (!src && len > 0) {
+        dst[0] = '\0';
+        return 0;
+    }
     size_t out_idx = 0;
     for (size_t i = 0; i < len; i += 3) {
         if (out_idx + 5 > dst_cap) break;
@@ -214,9 +223,16 @@ int cs_base64_decode(const char *src, uint8_t *dst, size_t dst_cap, size_t *out_
     return 0;
 }
 
+static void secure_zero(void *ptr, size_t len) {
+    volatile unsigned char *p = (volatile unsigned char *)ptr;
+    while (len--) *p++ = 0;
+}
+
 bool cs_random_hex(size_t byte_len, char *out_hex, size_t out_cap) {
     static const char HEX[] = "0123456789abcdef";
-    if (!out_hex || byte_len == 0 || out_cap < byte_len * 2 + 1) return false;
+    if (!out_hex || byte_len == 0 || byte_len > (SIZE_MAX - 1) / 2 || out_cap < byte_len * 2 + 1) {
+        return false;
+    }
     uint8_t *buf = (uint8_t *)malloc(byte_len);
     if (!buf) return false;
     int fd = open("/dev/urandom", O_RDONLY);
@@ -224,13 +240,19 @@ bool cs_random_hex(size_t byte_len, char *out_hex, size_t out_cap) {
     if (fd >= 0) {
         while (read_total < byte_len) {
             ssize_t r = read(fd, buf + read_total, byte_len - read_total);
-            if (r <= 0) break;
+            if (r < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            if (r == 0) break;
             read_total += (size_t)r;
         }
         close(fd);
     }
     if (read_total < byte_len) {
-        uint64_t seed = cs_monotonic_us() ^ (uint64_t)getpid();
+        CS_LOGW("crypto", "/dev/urandom short read (%zu/%zu), mixing monotonic fallback entropy",
+                read_total, byte_len);
+        uint64_t seed = cs_monotonic_us() ^ ((uint64_t)getpid() << 16);
         for (size_t i = read_total; i < byte_len; i++) {
             seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
             buf[i] = (uint8_t)((seed >> 32) & 0xffU);
@@ -241,6 +263,7 @@ bool cs_random_hex(size_t byte_len, char *out_hex, size_t out_cap) {
         out_hex[i * 2 + 1] = HEX[buf[i] & 0x0f];
     }
     out_hex[byte_len * 2] = '\0';
+    secure_zero(buf, byte_len);
     free(buf);
     return true;
 }
@@ -257,11 +280,6 @@ bool cs_constant_time_eq(const char *a, const char *b) {
     return diff == 0;
 }
 
-static void secure_zero(void *ptr, size_t len) {
-    volatile unsigned char *p = (volatile unsigned char *)ptr;
-    while (len--) *p++ = 0;
-}
-
 bool cs_hash_password(const char *password, char *out_stored, size_t out_cap) {
     if (!password || !out_stored || out_cap < 98) return false;
     char salt[33];
@@ -269,7 +287,10 @@ bool cs_hash_password(const char *password, char *out_stored, size_t out_cap) {
     size_t pass_len = strlen(password);
     size_t msg_len = 32 + 1 + pass_len;
     char *msg = (char *)malloc(msg_len + 1);
-    if (!msg) return false;
+    if (!msg) {
+        secure_zero(salt, sizeof(salt));
+        return false;
+    }
     memcpy(msg, salt, 32);
     msg[32] = ':';
     memcpy(msg + 33, password, pass_len + 1);
@@ -278,6 +299,8 @@ bool cs_hash_password(const char *password, char *out_stored, size_t out_cap) {
     secure_zero(msg, msg_len);
     free(msg);
     snprintf(out_stored, out_cap, "%s:%s", salt, digest);
+    secure_zero(salt, sizeof(salt));
+    secure_zero(digest, sizeof(digest));
     return true;
 }
 
@@ -299,5 +322,7 @@ bool cs_verify_password(const char *password, const char *stored) {
     cs_sha256_hex(msg, actual);
     secure_zero(msg, msg_len);
     free(msg);
-    return cs_constant_time_eq(actual, expected);
+    bool match = cs_constant_time_eq(actual, expected);
+    secure_zero(actual, sizeof(actual));
+    return match;
 }

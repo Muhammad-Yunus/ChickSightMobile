@@ -131,6 +131,18 @@ def main():
             assert health["backend"] == "nodered"
             assert health["threads"]["vpssRunning"] is True
             assert health["threads"]["tpuRunning"] is True
+            assert health["ports"]["apiPort"] == api_port
+            assert health["ports"]["cameraWsPort"] == cam_port
+            assert health["ports"]["cameraWsListening"] is True
+            assert health["websocket"]["liveWsReady"] is True
+            assert health["websocket"]["cameraWsReady"] is True
+
+            # Verify built-in BusyBox-friendly CLI probes against running server
+            p_http = subprocess.run([bin_path, "--probe-http", "127.0.0.1", str(api_port), "/api/health"],
+                                    capture_output=True, text=True, check=True)
+            assert '"ok":true' in p_http.stdout
+            subprocess.run([bin_path, "--probe-ws", "127.0.0.1", str(cam_port), "/"], check=True)
+            subprocess.run([bin_path, "--probe-ws-live", "127.0.0.1", str(api_port), "/ws/live"], check=True)
 
             # Auth flow
             st, st_body = http_req(base, "/api/auth/status")
@@ -189,6 +201,32 @@ def main():
                 rs.shutdown(socket.SHUT_WR)
                 resp_trunc = rs.recv(4096)
                 assert b"400 Bad Request" in resp_trunc, resp_trunc
+
+            # Reject oversized URI (414) and Transfer-Encoding: chunked (501)
+            with socket.create_connection(("127.0.0.1", api_port), timeout=3) as rs:
+                long_path = "/api/health?" + ("x" * 1600)
+                rs.sendall(f"GET {long_path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode("ascii"))
+                resp_uri = rs.recv(4096)
+                assert b"414 URI Too Long" in resp_uri, resp_uri
+
+            with socket.create_connection(("127.0.0.1", api_port), timeout=3) as rs:
+                rs.sendall(b"POST /api/auth/login HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+                resp_chunk = rs.recv(4096)
+                assert b"501 Not Implemented" in resp_chunk, resp_chunk
+
+            # Reject malformed non-empty JSON payload with 400
+            with socket.create_connection(("127.0.0.1", api_port), timeout=3) as rs:
+                bad_json = b"{invalid-json"
+                rs.sendall(
+                    f"POST /api/auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {len(bad_json)}\r\n\r\n".encode("ascii")
+                    + bad_json
+                )
+                resp_mj = rs.recv(4096)
+                assert b"400 Bad Request" in resp_mj, resp_mj
+
+            # Invalid snapshots limit falls back safely
+            st, snaps_bad = http_req(base, "/api/snapshots?limit=abc", token=token)
+            assert st == 200 and isinstance(snaps_bad, list)
 
             # Concurrent HTTP stress + abrupt WS close while another WS client remains active
             ws_live_extra = MiniWsClient("127.0.0.1", api_port, f"/ws/live?token={urllib.parse.quote(token)}")

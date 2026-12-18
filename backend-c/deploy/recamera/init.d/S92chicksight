@@ -29,6 +29,26 @@ if [ -f "$CONF_FILE" ]; then
     . "$CONF_FILE"
 fi
 
+find_backend_pids() {
+    for CMD_FILE in /proc/[0-9]*/cmdline; do
+        [ -r "$CMD_FILE" ] || continue
+        P="${CMD_FILE#/proc/}"
+        P="${P%/cmdline}"
+        [ "$P" = "$$" ] && continue
+        ARGV0=$(tr '\0' '\n' < "$CMD_FILE" 2>/dev/null | head -n 1 || true)
+        ARGV1=$(tr '\0' '\n' < "$CMD_FILE" 2>/dev/null | sed -n '2p' || true)
+        case "$ARGV1" in
+            --probe-http|--probe-ws|--probe-ws-live) continue ;;
+        esac
+        EXE_PATH=$(readlink "/proc/${P}/exe" 2>/dev/null || true)
+        ARGV0_BASE=$(basename "$ARGV0" 2>/dev/null || true)
+        EXE_BASE=$(basename "$EXE_PATH" 2>/dev/null || true)
+        if [ "$ARGV0_BASE" = "chicksight-backend" ] || [ "$EXE_BASE" = "chicksight-backend" ]; then
+            echo "$P"
+        fi
+    done
+}
+
 is_running() {
     if [ -f "$PIDFILE" ]; then
         PID=$(cat "$PIDFILE" 2>/dev/null || true)
@@ -36,12 +56,16 @@ is_running() {
             return 0
         fi
     fi
+    STRAY=$(find_backend_pids)
+    if [ -n "$STRAY" ]; then
+        return 0
+    fi
     return 1
 }
 
 start_svc() {
     if is_running; then
-        echo "$NAME is already running (pid $(cat "$PIDFILE"))."
+        echo "$NAME is already running (pid $(cat "$PIDFILE" 2>/dev/null || find_backend_pids))."
         return 0
     fi
 
@@ -54,11 +78,22 @@ start_svc() {
     LOG_DIR=$(dirname "$LOGFILE")
     mkdir -p "$DB_DIR" "$LOG_DIR" /var/run 2>/dev/null || true
 
+    # Keep /var/log bounded on embedded tmpfs
+    if [ -f "$LOGFILE" ]; then
+        LOG_SIZE=$(wc -c < "$LOGFILE" 2>/dev/null || echo 0)
+        if [ "${LOG_SIZE:-0}" -gt 524288 ]; then
+            mv -f "$LOGFILE" "${LOGFILE}.1" 2>/dev/null || : > "$LOGFILE"
+        fi
+    fi
+
     if [ -n "${CHICKSIGHT_LIB_PATH:-}" ]; then
         export LD_LIBRARY_PATH="${CHICKSIGHT_LIB_PATH}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     fi
     if [ -n "${GEMINI_API_KEY:-}" ]; then
         export GEMINI_API_KEY
+    fi
+    if [ -n "${CHICKSIGHT_LOG_LEVEL:-}" ]; then
+        export CHICKSIGHT_LOG_LEVEL
     fi
 
     set -- \
@@ -84,52 +119,74 @@ start_svc() {
     fi
 
     echo "Starting $NAME..."
+    printf '\n=== [%s] Starting %s ===\n' "$(date 2>/dev/null || echo now)" "$NAME" >>"$LOGFILE"
     # Intentionally allow word splitting for CHICKSIGHT_EXTRA_ARGS
     # shellcheck disable=SC2086
     "$CHICKSIGHT_BIN" "$@" $CHICKSIGHT_EXTRA_ARGS </dev/null >>"$LOGFILE" 2>&1 &
     PID=$!
     echo "$PID" > "$PIDFILE"
 
-    sleep 1
-    if kill -0 "$PID" 2>/dev/null; then
-        echo "$NAME started (pid $PID)."
-        return 0
-    fi
+    ALIVE_WAIT=0
+    while [ "$ALIVE_WAIT" -lt 2 ]; do
+        if ! kill -0 "$PID" 2>/dev/null; then
+            echo "ERROR: $NAME exited right after launch. Check $LOGFILE" >&2
+            rm -f "$PIDFILE"
+            return 1
+        fi
+        sleep 1
+        ALIVE_WAIT=$((ALIVE_WAIT + 1))
+    done
 
-    echo "ERROR: $NAME failed to start. Check $LOGFILE" >&2
-    rm -f "$PIDFILE"
-    return 1
+    echo "$NAME started (pid $PID)."
+    return 0
 }
 
 stop_svc() {
-    if [ ! -f "$PIDFILE" ]; then
-        echo "$NAME is not running (no pidfile)."
-        return 0
+    TARGETS=""
+    if [ -f "$PIDFILE" ]; then
+        PID=$(cat "$PIDFILE" 2>/dev/null || true)
+        if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+            TARGETS="$PID"
+        fi
     fi
 
-    PID=$(cat "$PIDFILE" 2>/dev/null || true)
-    if [ -z "$PID" ] || ! kill -0 "$PID" 2>/dev/null; then
+    for P in $(find_backend_pids); do
+        case " $TARGETS " in
+            *" $P "*) ;;
+            *) TARGETS="${TARGETS}${TARGETS:+ }$P" ;;
+        esac
+    done
+
+    if [ -z "$TARGETS" ]; then
         rm -f "$PIDFILE"
-        echo "$NAME is not running (stale pidfile removed)."
+        echo "$NAME is not running."
         return 0
     fi
 
-    echo "Stopping $NAME (pid $PID)..."
-    kill -TERM "$PID" 2>/dev/null || true
+    echo "Stopping $NAME (pid $TARGETS)..."
+    for P in $TARGETS; do
+        kill -TERM "$P" 2>/dev/null || true
+    done
 
     WAIT=0
     while [ "$WAIT" -lt 10 ]; do
-        if ! kill -0 "$PID" 2>/dev/null; then
-            break
-        fi
+        STILL=""
+        for P in $TARGETS; do
+            if kill -0 "$P" 2>/dev/null; then
+                STILL=1
+            fi
+        done
+        [ -z "$STILL" ] && break
         sleep 1
         WAIT=$((WAIT + 1))
     done
 
-    if kill -0 "$PID" 2>/dev/null; then
-        echo "$NAME did not exit cleanly, sending SIGKILL..."
-        kill -KILL "$PID" 2>/dev/null || true
-    fi
+    for P in $TARGETS; do
+        if kill -0 "$P" 2>/dev/null; then
+            echo "$NAME (pid $P) did not exit cleanly, sending SIGKILL..."
+            kill -KILL "$P" 2>/dev/null || true
+        fi
+    done
 
     rm -f "$PIDFILE"
     echo "$NAME stopped."
@@ -138,7 +195,9 @@ stop_svc() {
 
 status_svc() {
     if is_running; then
-        echo "$NAME is running (pid $(cat "$PIDFILE"))."
+        PID=$(cat "$PIDFILE" 2>/dev/null || true)
+        [ -n "$PID" ] || PID=$(find_backend_pids)
+        echo "$NAME is running (pid $PID)."
         return 0
     fi
     echo "$NAME is stopped."

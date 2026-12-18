@@ -48,6 +48,31 @@ void cs_local_date_key_offset(int day_offset, char *date_buf, size_t date_len,
                               char *label_buf, size_t label_len);
 void cs_sleep_ms(int ms);
 void cs_strlcpy(char *dst, const char *src, size_t dst_size);
+bool cs_parse_int_strict(const char *s, int *out_val);
+const char *cs_strcasestr(const char *haystack, const char *needle);
+
+typedef enum {
+    CS_LOG_ERROR = 0,
+    CS_LOG_WARN  = 1,
+    CS_LOG_INFO  = 2,
+    CS_LOG_DEBUG = 3
+} cs_log_level_t;
+
+void cs_log_init_from_env(void);
+void cs_log_set_level(cs_log_level_t lvl);
+cs_log_level_t cs_log_get_level(void);
+const char *cs_log_level_name(cs_log_level_t lvl);
+void cs_log_msg(cs_log_level_t level, const char *tag, const char *fmt, ...)
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((format(printf, 3, 4)))
+#endif
+    ;
+
+#define CS_LOG_CHECK(lvl) ((int)(lvl) <= (int)cs_log_get_level())
+#define CS_LOGE(tag, ...) do { if (CS_LOG_CHECK(CS_LOG_ERROR)) cs_log_msg(CS_LOG_ERROR, (tag), __VA_ARGS__); } while (0)
+#define CS_LOGW(tag, ...) do { if (CS_LOG_CHECK(CS_LOG_WARN))  cs_log_msg(CS_LOG_WARN,  (tag), __VA_ARGS__); } while (0)
+#define CS_LOGI(tag, ...) do { if (CS_LOG_CHECK(CS_LOG_INFO))  cs_log_msg(CS_LOG_INFO,  (tag), __VA_ARGS__); } while (0)
+#define CS_LOGD(tag, ...) do { if (CS_LOG_CHECK(CS_LOG_DEBUG)) cs_log_msg(CS_LOG_DEBUG, (tag), __VA_ARGS__); } while (0)
 
 #ifdef __cplusplus
 }

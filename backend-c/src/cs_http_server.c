@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
@@ -45,6 +46,7 @@ struct cs_http_server {
     pthread_t workers[MAX_WORKERS];
     int worker_count;
     bool accept_started;
+    uint64_t dropped_conns;
 };
 
 static const char *http_status_text(int code) {
@@ -58,7 +60,9 @@ static const char *http_status_text(int code) {
         case 404: return "Not Found";
         case 409: return "Conflict";
         case 413: return "Payload Too Large";
+        case 414: return "URI Too Long";
         case 500: return "Internal Server Error";
+        case 501: return "Not Implemented";
         case 502: return "Bad Gateway";
         case 503: return "Service Unavailable";
         default: return "OK";
@@ -202,6 +206,7 @@ static void handle_client_connection(cs_http_server_t *srv, int fd, int listener
         if (hdr_end) break;
     }
     if (!hdr_end) {
+        CS_LOGW("HTTP", "Malformed or oversized HTTP header (used=%zu) on ch=%d", used, listener_channel);
         cs_send_http_response(fd, 400, "application/json; charset=utf-8", NULL, "{\"error\":\"Bad HTTP header\"}", 27);
         free(raw);
         close(fd);
@@ -214,10 +219,35 @@ static void handle_client_connection(cs_http_server_t *srv, int fd, int listener
 
     cs_http_req_t req;
     memset(&req, 0, sizeof(req));
-    char target[1024] = {0};
-    if (sscanf(raw, "%15s %1023s", req.method, target) != 2) {
+    const char *p = raw;
+    while (*p == ' ' || *p == '\t') p++;
+    const char *sp1 = strchr(p, ' ');
+    if (!sp1 || sp1 == p || (size_t)(sp1 - p) >= sizeof(req.method)) {
+        cs_send_http_response(fd, 400, "application/json; charset=utf-8", NULL, "{\"error\":\"Invalid request line\"}", 32);
         free(raw); close(fd); return;
     }
+    memcpy(req.method, p, (size_t)(sp1 - p));
+    req.method[sp1 - p] = '\0';
+
+    const char *tstart = sp1 + 1;
+    while (*tstart == ' ') tstart++;
+    const char *tend = tstart;
+    while (*tend && *tend != ' ' && *tend != '\t') tend++;
+    size_t tlen = (size_t)(tend - tstart);
+    if (tlen == 0) {
+        cs_send_http_response(fd, 400, "application/json; charset=utf-8", NULL, "{\"error\":\"Invalid request target\"}", 34);
+        free(raw); close(fd); return;
+    }
+    if (tlen >= 1024) {
+        CS_LOGW("HTTP", "Request target too long (%zu bytes) method=%s", tlen, req.method);
+        cs_send_http_response(fd, 414, "application/json; charset=utf-8", NULL,
+                              "{\"error\":\"URI terlalu panjang\"}", 31);
+        free(raw); close(fd); return;
+    }
+
+    char target[1024];
+    memcpy(target, tstart, tlen);
+    target[tlen] = '\0';
     char *qmark = strchr(target, '?');
     if (qmark) {
         *qmark = '\0';
@@ -226,12 +256,13 @@ static void handle_client_connection(cs_http_server_t *srv, int fd, int listener
     cs_strlcpy(req.path, target, sizeof(req.path));
 
     const char *hstart = req_line_end + 2;
-    char upgrade_hdr[64], ws_key[128], cl_hdr[32], auth_hdr[300];
+    char upgrade_hdr[64], ws_key[128], cl_hdr[32], auth_hdr[300], te_hdr[64];
     find_header_value(hstart, hdr_end, "Host", req.host, sizeof(req.host));
     find_header_value(hstart, hdr_end, "Upgrade", upgrade_hdr, sizeof(upgrade_hdr));
     find_header_value(hstart, hdr_end, "Sec-WebSocket-Key", ws_key, sizeof(ws_key));
     find_header_value(hstart, hdr_end, "Authorization", auth_hdr, sizeof(auth_hdr));
     find_header_value(hstart, hdr_end, "Content-Length", cl_hdr, sizeof(cl_hdr));
+    find_header_value(hstart, hdr_end, "Transfer-Encoding", te_hdr, sizeof(te_hdr));
 
     if (strncasecmp(auth_hdr, "Bearer ", 7) == 0) {
         const char *tk = auth_hdr + 7;
@@ -239,7 +270,16 @@ static void handle_client_connection(cs_http_server_t *srv, int fd, int listener
         cs_strlcpy(req.auth_token, tk, sizeof(req.auth_token));
     }
 
-    if (strcasecmp(upgrade_hdr, "websocket") == 0 && ws_key[0]) {
+    if (strcasecmp(upgrade_hdr, "websocket") == 0) {
+        if (strlen(ws_key) < 16) {
+            CS_LOGW("WS", "Rejected WebSocket handshake: invalid Sec-WebSocket-Key on path=%s ch=%d",
+                    req.path, listener_channel);
+            cs_send_http_response(fd, 400, "application/json; charset=utf-8", NULL,
+                                  "{\"error\":\"Sec-WebSocket-Key tidak valid\"}", 41);
+            free(raw);
+            close(fd);
+            return;
+        }
         bool upgraded = false;
         if (listener_channel == 1) {
             upgraded = upgrade_and_register_ws(srv, fd, 0, 1, ws_key);
@@ -249,12 +289,14 @@ static void handle_client_connection(cs_http_server_t *srv, int fd, int listener
             else cs_url_query_param(req.query, "token", tok, sizeof(tok));
             cs_user_info_t ui;
             if (!cs_store_authenticate_token(srv->store, tok, &ui)) {
+                CS_LOGW("WS", "Rejected /ws/live upgrade: invalid or missing token");
                 cs_send_http_response(fd, 401, "application/json; charset=utf-8", NULL,
                                       "{\"error\":\"Token WebSocket tidak valid\"}", 41);
             } else {
                 upgraded = upgrade_and_register_ws(srv, fd, ui.id, 0, ws_key);
             }
         } else {
+            CS_LOGW("WS", "Rejected WebSocket upgrade on unknown path=%s", req.path);
             cs_send_http_response(fd, 404, "application/json; charset=utf-8", NULL,
                                   "{\"error\":\"WebSocket endpoint tidak ditemukan\"}", 47);
         }
@@ -271,9 +313,19 @@ static void handle_client_connection(cs_http_server_t *srv, int fd, int listener
         return;
     }
 
+    if (te_hdr[0] && cs_strcasestr(te_hdr, "chunked")) {
+        CS_LOGW("HTTP", "Rejected chunked request %s %s", req.method, req.path);
+        cs_send_http_response(fd, 501, "application/json; charset=utf-8", NULL,
+                              "{\"error\":\"Transfer-Encoding chunked tidak didukung\"}", 52);
+        free(raw);
+        close(fd);
+        return;
+    }
+
     size_t hdr_bytes = (size_t)((hdr_end + 4) - raw);
     size_t content_len = 0;
     if (!parse_strict_content_length(cl_hdr, &content_len)) {
+        CS_LOGW("HTTP", "Rejected invalid Content-Length='%s' on %s %s", cl_hdr, req.method, req.path);
         cs_send_http_response(fd, 400, "application/json; charset=utf-8", NULL,
                               "{\"error\":\"Content-Length tidak valid\"}", 38);
         free(raw);
@@ -281,6 +333,7 @@ static void handle_client_connection(cs_http_server_t *srv, int fd, int listener
         return;
     }
     if (content_len > MAX_HTTP_BODY) {
+        CS_LOGW("HTTP", "Rejected oversized body (%zu bytes) on %s %s", content_len, req.method, req.path);
         cs_send_http_response(fd, 413, "application/json; charset=utf-8", NULL,
                               "{\"error\":\"Payload terlalu besar\"}", 33);
         free(raw);
@@ -319,7 +372,8 @@ static void handle_client_connection(cs_http_server_t *srv, int fd, int listener
     }
     free(raw);
 
-    cs_handle_http_api_request(fd, &srv->cfg, srv->store, srv->ws_hub, srv->pipeline, &req);
+    cs_handle_http_api_request(fd, &srv->cfg, srv->store, srv->ws_hub, srv->pipeline,
+                               srv->cam_listen_fd >= 0, &req);
     free(req.body);
     close(fd);
 }
@@ -349,9 +403,13 @@ static void *worker_thread_fn(void *arg) {
 }
 
 static void enqueue_conn(cs_http_server_t *srv, int cfd, int channel) {
+    bool dropped = false;
+    uint64_t drop_n = 0;
     pthread_mutex_lock(&srv->q_lock);
     if (srv->q_count == MAX_CONN_QUEUE) {
-        close(cfd);
+        srv->dropped_conns++;
+        drop_n = srv->dropped_conns;
+        dropped = true;
     } else {
         srv->q[srv->q_tail].fd = cfd;
         srv->q[srv->q_tail].listener_channel = channel;
@@ -360,30 +418,51 @@ static void enqueue_conn(cs_http_server_t *srv, int cfd, int channel) {
         pthread_cond_signal(&srv->q_cond);
     }
     pthread_mutex_unlock(&srv->q_lock);
+    if (dropped) {
+        close(cfd);
+        if (drop_n == 1 || (drop_n % 50) == 0) {
+            CS_LOGW("HTTP", "Connection queue full (%d), dropped fd on ch=%d (total dropped=%llu)",
+                    MAX_CONN_QUEUE, channel, (unsigned long long)drop_n);
+        }
+    }
 }
 
 static void *accept_thread_fn(void *arg) {
     cs_http_server_t *srv = (cs_http_server_t *)arg;
+    uint64_t accept_err_cnt = 0;
     while (__atomic_load_n(&srv->running, __ATOMIC_ACQUIRE)) {
         struct pollfd pfds[2];
         int nfds = 0;
         pfds[nfds].fd = srv->api_listen_fd;
         pfds[nfds].events = POLLIN;
+        pfds[nfds].revents = 0;
         nfds++;
         if (srv->cam_listen_fd >= 0) {
             pfds[nfds].fd = srv->cam_listen_fd;
             pfds[nfds].events = POLLIN;
+            pfds[nfds].revents = 0;
             nfds++;
         }
         int pr = poll(pfds, (nfds_t)nfds, 250);
         if (pr <= 0) continue;
-        if (pfds[0].revents & POLLIN) {
-            int cfd = accept(srv->api_listen_fd, NULL, NULL);
-            if (cfd >= 0) enqueue_conn(srv, cfd, 0);
-        }
-        if (nfds > 1 && (pfds[1].revents & POLLIN)) {
-            int cfd = accept(srv->cam_listen_fd, NULL, NULL);
-            if (cfd >= 0) enqueue_conn(srv, cfd, 1);
+        for (int i = 0; i < nfds; i++) {
+            if (!(pfds[i].revents & POLLIN)) continue;
+            int cfd = accept(pfds[i].fd, NULL, NULL);
+            if (cfd >= 0) {
+                (void)fcntl(cfd, F_SETFD, FD_CLOEXEC);
+                accept_err_cnt = 0;
+                enqueue_conn(srv, cfd, i);
+            } else if (__atomic_load_n(&srv->running, __ATOMIC_ACQUIRE)) {
+                int err = errno;
+                if (err != EINTR && err != EAGAIN && err != EWOULDBLOCK) {
+                    accept_err_cnt++;
+                    if (accept_err_cnt == 1 || (accept_err_cnt % 50) == 0) {
+                        CS_LOGE("HTTP", "accept() failed on ch=%d (%s, count=%llu)",
+                                i, strerror(err), (unsigned long long)accept_err_cnt);
+                    }
+                    cs_sleep_ms(20);
+                }
+            }
         }
     }
     return NULL;
@@ -396,6 +475,7 @@ static int create_listener(const char *host, int port, int *out_errno) {
         if (out_errno) *out_errno = errno;
         return -1;
     }
+    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
     int opt = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
     struct sockaddr_in addr;
@@ -405,7 +485,11 @@ static int create_listener(const char *host, int port, int *out_errno) {
     if (!host || !host[0] || strcmp(host, "0.0.0.0") == 0) {
         addr.sin_addr.s_addr = htonl(INADDR_ANY);
     } else {
-        inet_pton(AF_INET, host, &addr.sin_addr);
+        if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) {
+            if (out_errno) *out_errno = EINVAL;
+            close(fd);
+            return -1;
+        }
     }
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(fd, 64) != 0) {
         if (out_errno) *out_errno = errno;
@@ -417,18 +501,20 @@ static int create_listener(const char *host, int port, int *out_errno) {
 
 cs_http_server_t *cs_http_server_start(const cs_config_t *cfg, cs_store_t *store,
                                        cs_ws_hub_t *ws_hub, cs_pipeline_t *pipeline) {
+    if (!cfg || !store || !ws_hub) return NULL;
     cs_http_server_t *srv = (cs_http_server_t *)calloc(1, sizeof(cs_http_server_t));
     if (!srv) return NULL;
     srv->cfg = *cfg;
     srv->store = store;
     srv->ws_hub = ws_hub;
     srv->pipeline = pipeline;
+    srv->api_listen_fd = -1;
     srv->cam_listen_fd = -1;
 
     int bind_err = 0;
     srv->api_listen_fd = create_listener(cfg->bind_host, cfg->port, &bind_err);
     if (srv->api_listen_fd < 0) {
-        fprintf(stderr, "Error: bind API port %d failed (%s)\n", cfg->port, strerror(bind_err));
+        CS_LOGE("HTTP", "Bind API %s:%d failed (%s)", cfg->bind_host, cfg->port, strerror(bind_err));
         free(srv);
         return NULL;
     }
@@ -440,8 +526,8 @@ cs_http_server_t *cs_http_server_start(const cs_config_t *cfg, cs_store_t *store
             if (attempt < 4) cs_sleep_ms(200);
         }
         if (srv->cam_listen_fd < 0) {
-            fprintf(stderr,
-                    "Warning: could not bind camera WS port %d (%s) — stop sscma-node/sscma-supervisor first\n",
+            CS_LOGW("HTTP",
+                    "Could not bind camera WS port %d (%s) — stop sscma-node/sscma-supervisor first",
                     cfg->camera_port, strerror(bind_err));
         }
     }
@@ -455,11 +541,24 @@ cs_http_server_t *cs_http_server_start(const cs_config_t *cfg, cs_store_t *store
     for (int i = 0; i < nw; i++) {
         if (pthread_create(&srv->workers[i], NULL, worker_thread_fn, srv) == 0) {
             srv->worker_count++;
+        } else {
+            CS_LOGW("HTTP", "Failed creating HTTP worker thread %d", i);
         }
+    }
+    if (srv->worker_count == 0) {
+        CS_LOGE("HTTP", "Failed creating any HTTP worker threads");
+        cs_http_server_stop(srv);
+        return NULL;
     }
     if (pthread_create(&srv->accept_thread, NULL, accept_thread_fn, srv) == 0) {
         srv->accept_started = true;
+    } else {
+        CS_LOGE("HTTP", "Failed creating HTTP accept thread");
+        cs_http_server_stop(srv);
+        return NULL;
     }
+    CS_LOGI("HTTP", "Server ready (apiPort=%d camPort=%d camBound=%d workers=%d)",
+            cfg->port, cfg->camera_port, srv->cam_listen_fd >= 0 ? 1 : 0, srv->worker_count);
     return srv;
 }
 

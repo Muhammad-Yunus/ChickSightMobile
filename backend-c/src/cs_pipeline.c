@@ -174,6 +174,7 @@ static void free_queued_frame(cs_pipeline_t *p, cs_queued_frame_t *qf) {
     if (p && p->hw_ctx && qf->hw_frame.has_vframe) {
         cs_sg2002_release_frame(p->hw_ctx, p->cfg.vpss_grp, p->cfg.vpss_chn, &qf->hw_frame);
     }
+    memset(&qf->hw_frame, 0, sizeof(qf->hw_frame));
 #else
     (void)p;
 #endif
@@ -181,6 +182,8 @@ static void free_queued_frame(cs_pipeline_t *p, cs_queued_frame_t *qf) {
 }
 
 static void queue_push_drop_oldest(cs_pipeline_t *p, const cs_queued_frame_t *frame) {
+    bool dropped = false;
+    uint64_t drop_count = 0;
     pthread_mutex_lock(&p->q_lock);
     if (p->q_count == FRAME_QUEUE_CAP) {
         /* Drop oldest frame so VPSS pipeline never stalls waiting on TPU */
@@ -189,7 +192,9 @@ static void queue_push_drop_oldest(cs_pipeline_t *p, const cs_queued_frame_t *fr
         p->q_count--;
         pthread_mutex_lock(&p->stats_lock);
         p->stats.dropped_frames++;
+        drop_count = p->stats.dropped_frames;
         pthread_mutex_unlock(&p->stats_lock);
+        dropped = true;
     }
     p->queue[p->q_tail] = *frame;
     p->queue[p->q_tail].valid = true;
@@ -197,6 +202,10 @@ static void queue_push_drop_oldest(cs_pipeline_t *p, const cs_queued_frame_t *fr
     p->q_count++;
     pthread_cond_signal(&p->q_not_empty);
     pthread_mutex_unlock(&p->q_lock);
+    if (dropped && (drop_count == 1 || (drop_count % 100) == 0)) {
+        CS_LOGW("PIPE", "TPU frame queue full (%d); dropped oldest frame (total dropped=%llu)",
+                FRAME_QUEUE_CAP, (unsigned long long)drop_count);
+    }
 }
 
 static bool queue_pop(cs_pipeline_t *p, cs_queued_frame_t *out) {
@@ -241,7 +250,7 @@ static double box_iou(double cx1, double cy1, double w1, double h1,
 }
 
 static void assign_fallback_track_ids(cs_pipeline_t *p, cs_parsed_frame_t *frame, uint64_t fid) {
-    if (p->next_iou_id <= 0) p->next_iou_id = 1;
+    if (p->next_iou_id <= 0 || p->next_iou_id >= 2000000000) p->next_iou_id = 1;
     for (int i = 0; i < MAX_IOU_TRACKS; i++) {
         if (p->iou_tracks[i].active && fid - p->iou_tracks[i].last_seen_frame > 15) {
             p->iou_tracks[i].active = false;
@@ -265,13 +274,18 @@ static void assign_fallback_track_ids(cs_pipeline_t *p, cs_parsed_frame_t *frame
             }
         }
         if (best_idx < 0) {
+            int oldest_idx = 0;
+            uint64_t oldest_fid = UINT64_MAX;
             for (int t = 0; t < MAX_IOU_TRACKS; t++) {
                 if (!p->iou_tracks[t].active) { best_idx = t; break; }
+                if (p->iou_tracks[t].last_seen_frame < oldest_fid) {
+                    oldest_fid = p->iou_tracks[t].last_seen_frame;
+                    oldest_idx = t;
+                }
             }
-            if (best_idx >= 0) {
-                p->iou_tracks[best_idx].active = true;
-                p->iou_tracks[best_idx].track_id = p->next_iou_id++;
-            }
+            if (best_idx < 0) best_idx = oldest_idx;
+            p->iou_tracks[best_idx].active = true;
+            p->iou_tracks[best_idx].track_id = p->next_iou_id++;
         }
         if (best_idx >= 0) {
             p->iou_tracks[best_idx].cx = cx;
@@ -345,10 +359,8 @@ static void *vpss_capture_thread_fn(void *arg) {
     bool vpss_ready = false, cvi_ready = false, tdl_ready = false;
     cs_sg2002_get_caps(p->hw_ctx, &vpss_ready, &cvi_ready, &tdl_ready);
     if (!vpss_ready || (!cvi_ready && !tdl_ready)) {
-        fprintf(stderr,
-                "[ChickSight] SG2002 runtime missing (vpss_ready=%d, cviruntime_ready=%d, tdl_ready=%d). "
-                "Verify LD_LIBRARY_PATH includes /mnt/system/lib:/mnt/system/usr/lib:/opt/chicksight/lib; "
-                "HTTP/WS API remains active.\n",
+        CS_LOGE("VPSS",
+                "SG2002 runtime missing (vpss=%d cviruntime=%d tdl=%d). Verify LD_LIBRARY_PATH=/mnt/system/lib:/mnt/system/usr/lib:/opt/chicksight/lib",
                 vpss_ready ? 1 : 0, cvi_ready ? 1 : 0, tdl_ready ? 1 : 0);
         pthread_mutex_lock(&p->stats_lock);
         p->stats.vpss_running = false;
@@ -367,13 +379,17 @@ static void *vpss_capture_thread_fn(void *arg) {
         if (!cs_sg2002_grab_frame(p->hw_ctx, p->cfg.vpss_grp, p->cfg.vpss_chn, 1000, &hw_frame, &err_rc)) {
             vpss_err_count++;
             if (vpss_err_count == 1 || (vpss_err_count % 300) == 0) {
-                fprintf(stderr,
-                        "[ChickSight] Waiting for VPSS frame (grp=%d chn=%d rc=0x%x count=%llu)\n",
+                CS_LOGW("VPSS", "Waiting for VPSS frame (grp=%d chn=%d rc=0x%x count=%llu)",
                         p->cfg.vpss_grp, p->cfg.vpss_chn, (unsigned)err_rc,
                         (unsigned long long)vpss_err_count);
             }
             cs_sleep_ms(50);
             continue;
+        }
+        if (vpss_err_count > 0 || frame_seq == 0) {
+            CS_LOGI("VPSS", "Receiving VPSS frames (grp=%d chn=%d %dx%d after_wait=%llu)",
+                    p->cfg.vpss_grp, p->cfg.vpss_chn, hw_frame.width, hw_frame.height,
+                    (unsigned long long)vpss_err_count);
         }
         vpss_err_count = 0;
 
@@ -396,6 +412,9 @@ static void *vpss_capture_thread_fn(void *arg) {
                 enc_fail_streak = 0;
             } else {
                 enc_fail_streak++;
+                if (enc_fail_streak == 5) {
+                    CS_LOGW("JPEG", "JPEG preview encoding failed 5x consecutively; throttling attempts");
+                }
             }
         }
 
@@ -467,6 +486,7 @@ static void *tpu_inference_thread_fn(void *arg) {
 #endif
 
     uint64_t prev_done_us = cs_monotonic_us();
+    uint64_t last_heartbeat_us = prev_done_us;
     cs_queued_frame_t slot;
     while (queue_pop(p, &slot)) {
         cs_tpu_user_target_t targets[16];
@@ -543,11 +563,24 @@ static void *tpu_inference_thread_fn(void *arg) {
         cs_coord_format_t cam_coord = n_targets > 0 ? targets[0].coord_format : CS_COORD_CENTER;
         broadcast_camera_8090_frame(p->ws_hub, &cam_frame, slot.jpeg_b64, cam_coord);
 
+        uint64_t cap_n = 0, inf_n = 0, drop_n = 0;
         pthread_mutex_lock(&p->stats_lock);
         p->stats.inferred_frames++;
         p->stats.last_inference_ms = base_frame.inference_ms;
         p->stats.last_fps = base_frame.fps;
+        cap_n = p->stats.captured_frames;
+        inf_n = p->stats.inferred_frames;
+        drop_n = p->stats.dropped_frames;
         pthread_mutex_unlock(&p->stats_lock);
+
+        if (t1 - last_heartbeat_us >= 60000000ULL) {
+            last_heartbeat_us = t1;
+            CS_LOGI("PIPE", "Heartbeat: captured=%llu inferred=%llu dropped=%llu fps=%.1f inferMs=%.1f boxes=%d liveWs=%d camWs=%d",
+                    (unsigned long long)cap_n, (unsigned long long)inf_n, (unsigned long long)drop_n,
+                    base_frame.fps, base_frame.inference_ms, base_frame.boxes_count,
+                    cs_ws_hub_client_count(p->ws_hub, 0),
+                    cs_ws_hub_client_count(p->ws_hub, 1));
+        }
 
         free_queued_frame(p, &slot);
     }
@@ -562,6 +595,7 @@ static void *tpu_inference_thread_fn(void *arg) {
 }
 
 cs_pipeline_t *cs_pipeline_start(const cs_config_t *cfg, cs_store_t *store, cs_ws_hub_t *ws_hub) {
+    if (!cfg || !store) return NULL;
     cs_pipeline_t *p = (cs_pipeline_t *)calloc(1, sizeof(cs_pipeline_t));
     if (!p) return NULL;
     p->cfg = *cfg;
@@ -572,6 +606,9 @@ cs_pipeline_t *cs_pipeline_start(const cs_config_t *cfg, cs_store_t *store, cs_w
     p->class_labels_count = cs_pipeline_load_class_labels(
         &p->cfg, p->class_labels, CS_MAX_CLASS_LABELS, &unused_ts);
     cs_yolo_parse_model_meta(&p->cfg, &p->model_meta);
+    CS_LOGI("PIPE", "Model config meta: labels=%d net=%dx%d tiou=%.2f tscore=%.2f",
+            p->class_labels_count, p->model_meta.input_w, p->model_meta.input_h,
+            p->model_meta.default_tiou, p->model_meta.default_tscore);
 #if defined(CHICKSIGHT_SG2002_TDL) && CHICKSIGHT_SG2002_TDL
     p->hw_ctx = cs_sg2002_init(&p->cfg, p->class_labels, p->class_labels_count, &p->model_meta);
 #endif
@@ -581,9 +618,17 @@ cs_pipeline_t *cs_pipeline_start(const cs_config_t *cfg, cs_store_t *store, cs_w
 
     if (pthread_create(&p->vpss_thread, NULL, vpss_capture_thread_fn, p) == 0) {
         p->vpss_started = true;
+    } else {
+        CS_LOGE("PIPE", "Failed creating VPSS capture thread");
+        cs_pipeline_stop(p);
+        return NULL;
     }
     if (pthread_create(&p->tpu_thread, NULL, tpu_inference_thread_fn, p) == 0) {
         p->tpu_started = true;
+    } else {
+        CS_LOGE("PIPE", "Failed creating TPU inference thread");
+        cs_pipeline_stop(p);
+        return NULL;
     }
     return p;
 }

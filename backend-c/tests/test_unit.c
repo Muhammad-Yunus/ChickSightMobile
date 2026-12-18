@@ -432,6 +432,134 @@ static void test_sw_jpeg_encoder(void) {
     printf("[PASS] test_sw_jpeg_encoder\n");
 }
 
+static void test_hardening_edge_cases(void) {
+    /* 1. Strict integer parser */
+    int v = 0;
+    assert(cs_parse_int_strict("0", &v) && v == 0);
+    assert(cs_parse_int_strict("1880", &v) && v == 1880);
+    assert(cs_parse_int_strict("-42", &v) && v == -42);
+    assert(!cs_parse_int_strict(NULL, &v));
+    assert(!cs_parse_int_strict("", &v));
+    assert(!cs_parse_int_strict("  12", &v));
+    assert(!cs_parse_int_strict("12abc", &v));
+    assert(!cs_parse_int_strict("99999999999999999", &v));
+    assert(!cs_parse_int_strict("12", NULL));
+
+    /* 2. Portable case-insensitive substring & invalid ISO dates */
+    assert(cs_strcasestr("Transfer-Encoding: Chunked", "chunked") != NULL);
+    assert(cs_strcasestr("hello", "") != NULL);
+    assert(cs_strcasestr("hello", "world") == NULL);
+    assert(cs_strcasestr(NULL, "a") == NULL);
+
+    int64_t ms = 0;
+    assert(!cs_parse_iso_ms("", &ms));
+    assert(!cs_parse_iso_ms("2026-13-01T00:00:00Z", &ms));
+    assert(!cs_parse_iso_ms("2026-01-32T00:00:00Z", &ms));
+    assert(!cs_parse_iso_ms("2026-01-15T25:00:00Z", &ms));
+
+    /* 3. Logger level setter/getter */
+    cs_log_level_t prev_lvl = cs_log_get_level();
+    cs_log_set_level(CS_LOG_DEBUG);
+    assert(cs_log_get_level() == CS_LOG_DEBUG);
+    assert(strcmp(cs_log_level_name(CS_LOG_ERROR), "ERROR") == 0);
+    assert(strcmp(cs_log_level_name(CS_LOG_WARN), "WARN") == 0);
+    cs_log_set_level(prev_lvl);
+
+    /* 4. Tracker NaN / NULL line safety */
+    cs_counting_line_t line = cs_config_to_counting_line(0.5, CS_DIR_TOP_TO_BOTTOM);
+    assert(!cs_did_track_cross_line(0.5, 0.4, 0.5, 0.6, NULL, CS_DIR_TOP_TO_BOTTOM));
+    assert(!cs_did_track_cross_line(NAN, 0.4, 0.5, 0.6, &line, CS_DIR_TOP_TO_BOTTOM));
+    assert(!cs_did_track_cross_line(0.5, 0.4, INFINITY, 0.6, &line, CS_DIR_TOP_TO_BOTTOM));
+    assert(cs_signed_perp_distance(0.5, 0.5, NULL) == 0.0);
+    assert(cs_signed_perp_distance(NAN, 0.5, &line) == 0.0);
+
+    /* 5. YOLO preprocess & decode invalid/NaN/bounds safety */
+    uint8_t dummy_rgb[64 * 64 * 3];
+    memset(dummy_rgb, 128, sizeof(dummy_rgb));
+    cs_raw_image_t bad_img;
+    memset(&bad_img, 0, sizeof(bad_img));
+    bad_img.width = 64;
+    bad_img.height = 64;
+    bad_img.fmt = CS_PIX_RGB888;
+    bad_img.planes[0] = dummy_rgb;
+    bad_img.strides[0] = 64 * 3;
+    float in_fp[3 * 32 * 32];
+    cs_letterbox_t lb_bad;
+    assert(!cs_yolo_preprocess_image(&bad_img, 3000, 3000, false, false,
+                                     CS_TENSOR_FP32, 1.0f, 0, in_fp, sizeof(in_fp), &lb_bad));
+    assert(!cs_yolo_preprocess_image(&bad_img, 32, 32, false, false,
+                                     CS_TENSOR_FP32, 1.0f, 0, in_fp, 16, &lb_bad));
+
+    cs_letterbox_t lb_ok;
+    assert(cs_yolo_preprocess_image(&bad_img, 32, 32, false, false,
+                                    CS_TENSOR_FP32, 1.0f, 0, in_fp, sizeof(in_fp), &lb_ok));
+
+    float nan_raw[5 * 2] = {
+        NAN, 16.0f,
+        16.0f, NAN,
+        10.0f, 10.0f,
+        10.0f, 10.0f,
+        0.95f, 0.95f
+    };
+    cs_yolo_tensor_view_t tv_nan;
+    memset(&tv_nan, 0, sizeof(tv_nan));
+    tv_nan.data = nan_raw;
+    tv_nan.fmt = CS_TENSOR_FP32;
+    tv_nan.qscale = 1.0f;
+    tv_nan.dim_count = 3;
+    tv_nan.dims[0] = 1;
+    tv_nan.dims[1] = 5;
+    tv_nan.dims[2] = 2;
+    char lbls[1][33] = {"DOC"};
+    cs_detected_box_t out_b[4];
+    int n_nan = cs_yolo_decode_outputs(&tv_nan, 1, &lb_ok, 0.5f, 0.45f, lbls, 1, out_b, 4);
+    assert(n_nan == 0);
+
+    /* 6. Software JPEG odd & out-of-range dimensions safety */
+    uint8_t *jpg = NULL;
+    size_t jpg_len = 0;
+    bad_img.width = 9000;
+    bad_img.height = 64;
+    assert(!cs_jpeg_encode_raw(&bad_img, 75, &jpg, &jpg_len));
+    assert(jpg == NULL);
+
+    uint8_t y_odd[33 * 31];
+    uint8_t uv_odd[34 * 16];
+    memset(y_odd, 160, sizeof(y_odd));
+    memset(uv_odd, 128, sizeof(uv_odd));
+    cs_raw_image_t odd_nv12;
+    memset(&odd_nv12, 0, sizeof(odd_nv12));
+    odd_nv12.fmt = CS_PIX_NV12;
+    odd_nv12.width = 33;
+    odd_nv12.height = 31;
+    odd_nv12.planes[0] = y_odd;
+    odd_nv12.planes[1] = uv_odd;
+    odd_nv12.strides[0] = 33;
+    odd_nv12.strides[1] = 34;
+    assert(cs_jpeg_encode_raw(&odd_nv12, 70, &jpg, &jpg_len));
+    assert(jpg != NULL && jpg_len > 150);
+    free(jpg);
+
+    /* 7. Store corrupt JSON DB recovery */
+    char corrupt_db[] = "/tmp/cs_corrupt_db_XXXXXX";
+    int cfd = mkstemp(corrupt_db);
+    assert(cfd >= 0);
+    const char *garbage = "{corrupt-not-json!!!";
+    assert(write(cfd, garbage, strlen(garbage)) == (ssize_t)strlen(garbage));
+    close(cfd);
+
+    cs_store_t *recovered = cs_store_create(corrupt_db);
+    assert(recovered != NULL);
+    bool has_u = true;
+    int cnt_u = -1;
+    cs_store_auth_status(recovered, &has_u, &cnt_u);
+    assert(!has_u && cnt_u == 0);
+    cs_store_destroy(recovered);
+    unlink(corrupt_db);
+
+    printf("[PASS] test_hardening_edge_cases\n");
+}
+
 int main(void) {
     test_crypto_and_rfc6455();
     test_tracker_geometry();
@@ -440,6 +568,7 @@ int main(void) {
     test_companion_model_json_labels();
     test_yolo_post_pipeline();
     test_sw_jpeg_encoder();
+    test_hardening_edge_cases();
     printf("ALL PURE-C UNIT TESTS PASSED!\n");
     return 0;
 }

@@ -653,12 +653,22 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                     wsUrl = nextWsUrl,
                     onConnectedChange = { connected ->
                         if (sessionEpoch.get() == expectedEpoch) {
-                            _uiState.update { it.copy(directWsConnected = connected) }
+                            _uiState.update {
+                                it.copy(
+                                    directWsConnected = connected,
+                                    directWsError = if (connected) null else it.directWsError,
+                                )
+                            }
                         }
                     },
                     onError = { err ->
                         if (sessionEpoch.get() == expectedEpoch) {
-                            _uiState.update { it.copy(directWsError = err) }
+                            _uiState.update {
+                                it.copy(
+                                    directWsError = err,
+                                    cameraStatusMsg = if (err != null) null else it.cameraStatusMsg,
+                                )
+                            }
                         }
                     },
                     onPayload = { rawText ->
@@ -1020,7 +1030,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                 _uiState.update {
                     it.copy(
                         pairingCameraId = null,
-                        cameraStatusMsg = "Terhubung! Kamera \"${updated.name}\" siap menghitung anak ayam di prosotan.",
+                        cameraStatusMsg = "Kamera \"${updated.name}\" dipilih. Menghubungkan stream...",
                     )
                 }
             } catch (e: Exception) {

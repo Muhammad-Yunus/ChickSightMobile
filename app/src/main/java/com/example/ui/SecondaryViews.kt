@@ -242,7 +242,7 @@ fun CameraCalibrationView(
                     }
                 }
 
-                if (!cameraStatusMsg.isNullOrBlank()) {
+                if (!cameraStatusMsg.isNullOrBlank() && (directWsConnected || directWsError.isNullOrBlank())) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.primaryContainer,
@@ -356,16 +356,22 @@ fun CameraCalibrationView(
                     discoveredCameras.forEach { dev ->
                         val isPaired = (config.wsUrl.isNotBlank() && config.wsUrl == dev.wsUrl) ||
                             (config.mjpegUrl.isNotBlank() && config.mjpegUrl == dev.mjpegUrl)
+                        val isPairedLive = isPaired && directWsConnected
+                        val isPairedPending = isPaired && !directWsConnected && directWsError.isNullOrBlank()
                         val isPairing = pairingCameraId == dev.deviceId
 
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = if (isPaired) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceVariant,
+                            color = if (isPairedLive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .border(
                                     1.dp,
-                                    if (isPaired) CanaryYellow else MaterialTheme.colorScheme.outline,
+                                    when {
+                                        isPairedLive -> CanaryYellow
+                                        isPaired -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                                        else -> MaterialTheme.colorScheme.outline
+                                    },
                                     RoundedCornerShape(16.dp),
                                 )
                                 .clickable(enabled = pairingCameraId == null) { onPairCamera(dev) }
@@ -401,7 +407,11 @@ fun CameraCalibrationView(
                                 }
                                 Surface(
                                     shape = ControlCornerShape,
-                                    color = if (isPaired) CanaryYellow else MaterialTheme.colorScheme.onSurface,
+                                    color = when {
+                                        isPairedLive -> CanaryYellow
+                                        isPaired && !isPairedPending -> MaterialTheme.colorScheme.errorContainer
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    },
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -410,17 +420,25 @@ fun CameraCalibrationView(
                                     ) {
                                         if (isPairing) {
                                             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                        } else if (isPaired) {
+                                        } else if (isPairedLive) {
                                             Icon(Icons.Filled.Check, contentDescription = null, tint = Color(0xFF0A0A0A), modifier = Modifier.size(14.dp))
+                                        } else if (isPaired && !isPairedPending) {
+                                            Icon(Icons.Filled.WifiOff, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(14.dp))
                                         }
                                         Text(
                                             text = when {
                                                 isPairing -> "Proses..."
-                                                isPaired -> "Terhubung"
+                                                isPairedLive -> "Terhubung"
+                                                isPairedPending -> "Menghubungkan..."
+                                                isPaired -> "Offline"
                                                 else -> "Hubungkan"
                                             },
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = if (isPaired) Color(0xFF0A0A0A) else MaterialTheme.colorScheme.surface,
+                                            color = when {
+                                                isPairedLive -> Color(0xFF0A0A0A)
+                                                isPaired && !isPairedPending -> MaterialTheme.colorScheme.onErrorContainer
+                                                else -> MaterialTheme.colorScheme.surface
+                                            },
                                         )
                                     }
                                 }

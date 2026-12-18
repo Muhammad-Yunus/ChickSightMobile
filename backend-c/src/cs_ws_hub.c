@@ -1,6 +1,9 @@
 #include "cs_ws_hub.h"
+#include "cs_common.h"
 
 #include <errno.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -79,8 +82,11 @@ static bool write_ws_frame_locked(cs_ws_client_t *slot, int fd, uint8_t opcode,
     return ok;
 }
 
-static void release_slot_ref(cs_ws_hub_t *hub, int idx, uint64_t gen, bool mark_dead) {
+static void release_slot_ref(cs_ws_hub_t *hub, int idx, uint64_t gen, bool mark_dead,
+                             const char *reason, int err_no) {
     int close_fd = -1;
+    int close_ch = 0;
+    int close_uid = 0;
     pthread_mutex_lock(&hub->lock);
     cs_ws_client_t *c = &hub->clients[idx];
     if (c->gen == gen) {
@@ -88,6 +94,8 @@ static void release_slot_ref(cs_ws_hub_t *hub, int idx, uint64_t gen, bool mark_
         if (c->refcnt > 0) c->refcnt--;
         if (c->dead && c->refcnt == 0) {
             close_fd = c->fd;
+            close_ch = c->channel;
+            close_uid = c->user_id;
             c->fd = -1;
             c->dead = false;
             c->state = WS_SLOT_FREE;
@@ -98,6 +106,13 @@ static void release_slot_ref(cs_ws_hub_t *hub, int idx, uint64_t gen, bool mark_
     }
     pthread_mutex_unlock(&hub->lock);
     if (close_fd >= 0) {
+        if (err_no != 0) {
+            CS_LOGW("WS", "Client disconnected slot=%d fd=%d ch=%d user=%d reason=%s (%s)",
+                    idx, close_fd, close_ch, close_uid, reason ? reason : "error", strerror(err_no));
+        } else {
+            CS_LOGI("WS", "Client disconnected slot=%d fd=%d ch=%d user=%d reason=%s",
+                    idx, close_fd, close_ch, close_uid, reason ? reason : "closed");
+        }
         shutdown(close_fd, SHUT_RDWR);
         close(close_fd);
     }
@@ -142,24 +157,31 @@ static void *ws_poll_thread_fn(void *arg) {
         int pr = poll(pfds, (nfds_t)nfds, 100);
         for (int i = 0; i < nfds; i++) {
             bool drop = false;
+            const char *drop_reason = "closed";
+            int drop_errno = 0;
             if (pr > 0 && pfds[i].revents != 0) {
                 int fd = refs[i].fd;
                 cs_ws_client_t *slot = &hub->clients[refs[i].slot];
                 if (pfds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) {
                     drop = true;
+                    drop_reason = "poll_hup_err";
                 } else if (pfds[i].revents & POLLIN) {
                     ssize_t r = recv(fd, buf, sizeof(buf), 0);
                     if (r < 0) {
                         if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
                             drop = true;
+                            drop_reason = "recv_error";
+                            drop_errno = errno;
                         }
                     } else if (r == 0) {
                         drop = true;
+                        drop_reason = "eof";
                     } else if (r >= 2) {
                         uint8_t opcode = buf[0] & 0x0f;
                         if (opcode == 0x8) {
                             (void)write_ws_frame_locked(slot, fd, 0x8, NULL, 0);
                             drop = true;
+                            drop_reason = "close_frame";
                         } else if (opcode == 0x9) {
                             bool masked = (buf[1] & 0x80) != 0;
                             uint64_t plen = buf[1] & 0x7f;
@@ -175,13 +197,15 @@ static void *ws_poll_thread_fn(void *arg) {
                                 }
                                 if (!write_ws_frame_locked(slot, fd, 0xA, pong, (size_t)plen)) {
                                     drop = true;
+                                    drop_reason = "pong_send_failed";
+                                    drop_errno = errno;
                                 }
                             }
                         }
                     }
                 }
             }
-            release_slot_ref(hub, refs[i].slot, refs[i].gen, drop);
+            release_slot_ref(hub, refs[i].slot, refs[i].gen, drop, drop_reason, drop_errno);
         }
     }
     return NULL;
@@ -199,6 +223,10 @@ cs_ws_hub_t *cs_ws_hub_create(void) {
     hub->running = 1;
     if (pthread_create(&hub->poll_thread, NULL, ws_poll_thread_fn, hub) == 0) {
         hub->poll_started = true;
+    } else {
+        CS_LOGE("WS", "Failed creating WS poll thread (%s)", strerror(errno));
+        cs_ws_hub_destroy(hub);
+        return NULL;
     }
     return hub;
 }
@@ -241,16 +269,24 @@ int cs_ws_hub_reserve_slot(cs_ws_hub_t *hub) {
         }
     }
     pthread_mutex_unlock(&hub->lock);
+    if (slot < 0) {
+        CS_LOGW("WS", "WebSocket client slots exhausted (%d max)", MAX_WS_CLIENTS);
+    }
     return slot;
 }
 
 void cs_ws_hub_activate_slot(cs_ws_hub_t *hub, int slot, int fd, int user_id, int channel) {
     if (!hub || slot < 0 || slot >= MAX_WS_CLIENTS || fd < 0) return;
+    int nodelay = 1;
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+    struct timeval snd_tv = { .tv_sec = 0, .tv_usec = 500000 };
+    (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &snd_tv, sizeof(snd_tv));
+
+    bool activated = false;
+    int active_ch = 0;
     pthread_mutex_lock(&hub->lock);
     cs_ws_client_t *c = &hub->clients[slot];
     if (c->state == WS_SLOT_RESERVED) {
-        struct timeval snd_tv = { .tv_sec = 1, .tv_usec = 0 };
-        (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &snd_tv, sizeof(snd_tv));
         c->fd = fd;
         c->user_id = user_id;
         c->channel = channel;
@@ -258,8 +294,19 @@ void cs_ws_hub_activate_slot(cs_ws_hub_t *hub, int slot, int fd, int user_id, in
         c->refcnt = 0;
         c->gen++;
         c->state = WS_SLOT_ACTIVE;
+        activated = true;
+        for (int i = 0; i < MAX_WS_CLIENTS; i++) {
+            if (hub->clients[i].state == WS_SLOT_ACTIVE && !hub->clients[i].dead &&
+                hub->clients[i].channel == channel) {
+                active_ch++;
+            }
+        }
     }
     pthread_mutex_unlock(&hub->lock);
+    if (activated) {
+        CS_LOGI("WS", "Client connected slot=%d fd=%d ch=%d user=%d active=%d",
+                slot, fd, channel, user_id, active_ch);
+    }
 }
 
 void cs_ws_hub_abort_slot(cs_ws_hub_t *hub, int slot) {
@@ -336,7 +383,9 @@ void cs_ws_hub_broadcast(cs_ws_hub_t *hub, int channel, int user_id, const char 
         cs_ws_client_t *slot = &hub->clients[targets[i].slot];
         bool ok = write_ws_frame_locked(slot, targets[i].fd, 0x1,
                                         (const uint8_t *)text_json, len);
-        release_slot_ref(hub, targets[i].slot, targets[i].gen, !ok);
+        int send_err = ok ? 0 : errno;
+        release_slot_ref(hub, targets[i].slot, targets[i].gen, !ok,
+                         ok ? NULL : "send_failed", send_err);
     }
 }
 

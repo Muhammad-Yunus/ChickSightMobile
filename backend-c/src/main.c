@@ -39,10 +39,63 @@ static void print_usage(const char *prog) {
     printf("  --sim-fps <int>       Host VPSS simulation FPS (default: 10)\n");
     printf("  --sim-chicks <int>    Host synthetic chick count for tests (default: 0)\n");
     printf("  --workers <int>       API worker threads (default: 4)\n");
+    printf("  --probe-http <h> <p> [path]     Verify HTTP 200 GET and print response\n");
+    printf("  --probe-ws <h> <p> [path]       Verify WebSocket 101 Switching Protocols\n");
+    printf("  --probe-ws-live <h> <p> [path]  Verify /ws/live WebSocket upgrade route\n");
     printf("  --help                Show this help\n");
 }
 
+static int parse_cli_int(const char *flag, const char *val, int *out) {
+    if (!cs_parse_int_strict(val, out)) {
+        fprintf(stderr, "Invalid integer for %s: '%s'\n", flag, val ? val : "");
+        return -1;
+    }
+    return 0;
+}
+
 int main(int argc, char *argv[]) {
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
+
+    if (argc >= 2 && strcmp(argv[1], "--probe-http") == 0) {
+        if (argc < 4) {
+            fprintf(stderr, "Usage: %s --probe-http <host> <port> [path]\n", argv[0]);
+            return 2;
+        }
+        const char *host = argv[2];
+        int port = 0;
+        if (!cs_parse_int_strict(argv[3], &port) || port <= 0 || port > 65535) {
+            fprintf(stderr, "Invalid probe port: '%s'\n", argv[3]);
+            return 2;
+        }
+        const char *path = argc >= 5 ? argv[4] : "/api/health";
+        int st = 0;
+        char body[16384];
+        bool ok = cs_probe_http_get(host, port, path, 2000, &st, body, sizeof(body));
+        if (body[0]) printf("%s\n", body);
+        return ok ? 0 : 1;
+    }
+    if (argc >= 2 && (strcmp(argv[1], "--probe-ws") == 0 || strcmp(argv[1], "--probe-ws-live") == 0)) {
+        if (argc < 4) {
+            fprintf(stderr, "Usage: %s %s <host> <port> [path]\n", argv[0], argv[1]);
+            return 2;
+        }
+        bool allow_401 = (strcmp(argv[1], "--probe-ws-live") == 0);
+        const char *host = argv[2];
+        int port = 0;
+        if (!cs_parse_int_strict(argv[3], &port) || port <= 0 || port > 65535) {
+            fprintf(stderr, "Invalid probe port: '%s'\n", argv[3]);
+            return 2;
+        }
+        const char *path = argc >= 5 ? argv[4] : (allow_401 ? "/ws/live" : "/");
+        int st = 0;
+        bool ok = cs_probe_ws_handshake(host, port, path, 2000, allow_401, &st);
+        printf("ws_probe status=%d ok=%s\n", st, ok ? "true" : "false");
+        return ok ? 0 : 1;
+    }
+
+    cs_log_init_from_env();
+
     cs_config_t cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.port = 1880;
@@ -59,7 +112,14 @@ int main(int argc, char *argv[]) {
     cfg.enable_jpeg_preview = 1;
 
     const char *env_port = getenv("CHICKSIGHT_PORT");
-    if (env_port && atoi(env_port) > 0) cfg.port = atoi(env_port);
+    if (env_port && env_port[0]) {
+        int ep = 0;
+        if (cs_parse_int_strict(env_port, &ep) && ep > 0 && ep <= 65535) {
+            cfg.port = ep;
+        } else {
+            CS_LOGW("MAIN", "Ignoring invalid CHICKSIGHT_PORT='%s'", env_port);
+        }
+    }
     const char *env_db = getenv("CHICKSIGHT_DB_PATH");
     if (env_db && env_db[0]) cs_strlcpy(cfg.db_path, env_db, sizeof(cfg.db_path));
     const char *env_model = getenv("CHICKSIGHT_MODEL_PATH");
@@ -90,21 +150,21 @@ int main(int argc, char *argv[]) {
     int opt;
     while ((opt = getopt_long(argc, argv, "p:c:d:m:t:j:g:n:v:e:q:l:f:k:w:h", long_opts, NULL)) != -1) {
         switch (opt) {
-            case 'p': cfg.port = atoi(optarg); break;
-            case 'c': cfg.camera_port = atoi(optarg); break;
+            case 'p': if (parse_cli_int("--port", optarg, &cfg.port) != 0) return 1; break;
+            case 'c': if (parse_cli_int("--camera-port", optarg, &cfg.camera_port) != 0) return 1; break;
             case 'd': cs_strlcpy(cfg.db_path, optarg, sizeof(cfg.db_path)); break;
             case 'm': cs_strlcpy(cfg.model_path, optarg, sizeof(cfg.model_path)); break;
             case 't': cs_strlcpy(cfg.model_type, optarg, sizeof(cfg.model_type)); break;
             case 'j': cs_strlcpy(cfg.model_config_json, optarg, sizeof(cfg.model_config_json)); break;
-            case 'g': cfg.vpss_grp = atoi(optarg); break;
-            case 'n': cfg.vpss_chn = atoi(optarg); break;
-            case 'v': cfg.vpss_dev = atoi(optarg); break;
-            case 'e': cfg.venc_chn = atoi(optarg); break;
-            case 'q': cfg.jpeg_vpss_chn = atoi(optarg); break;
+            case 'g': if (parse_cli_int("--vpss-grp", optarg, &cfg.vpss_grp) != 0) return 1; break;
+            case 'n': if (parse_cli_int("--vpss-chn", optarg, &cfg.vpss_chn) != 0) return 1; break;
+            case 'v': if (parse_cli_int("--vpss-dev", optarg, &cfg.vpss_dev) != 0) return 1; break;
+            case 'e': if (parse_cli_int("--venc-chn", optarg, &cfg.venc_chn) != 0) return 1; break;
+            case 'q': if (parse_cli_int("--jpeg-vpss-chn", optarg, &cfg.jpeg_vpss_chn) != 0) return 1; break;
             case 'l': cs_strlcpy(cfg.labels_csv, optarg, sizeof(cfg.labels_csv)); break;
-            case 'f': cfg.sim_fps = atoi(optarg); break;
-            case 'k': cfg.sim_chicks = atoi(optarg); break;
-            case 'w': cfg.worker_threads = atoi(optarg); break;
+            case 'f': if (parse_cli_int("--sim-fps", optarg, &cfg.sim_fps) != 0) return 1; break;
+            case 'k': if (parse_cli_int("--sim-chicks", optarg, &cfg.sim_chicks) != 0) return 1; break;
+            case 'w': if (parse_cli_int("--workers", optarg, &cfg.worker_threads) != 0) return 1; break;
             case 'h': print_usage(argv[0]); return 0;
             default: print_usage(argv[0]); return 1;
         }
@@ -118,6 +178,25 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "Invalid --camera-port: %d\n", cfg.camera_port);
         return 1;
     }
+    if (cfg.worker_threads < 1) {
+        CS_LOGW("MAIN", "Clamping --workers %d -> 1", cfg.worker_threads);
+        cfg.worker_threads = 1;
+    } else if (cfg.worker_threads > 16) {
+        CS_LOGW("MAIN", "Clamping --workers %d -> 16", cfg.worker_threads);
+        cfg.worker_threads = 16;
+    }
+    if (cfg.sim_fps < 1) {
+        CS_LOGW("MAIN", "Clamping --sim-fps %d -> 1", cfg.sim_fps);
+        cfg.sim_fps = 1;
+    } else if (cfg.sim_fps > 120) {
+        CS_LOGW("MAIN", "Clamping --sim-fps %d -> 120", cfg.sim_fps);
+        cfg.sim_fps = 120;
+    }
+    if (cfg.sim_chicks < 0) cfg.sim_chicks = 0;
+    if (cfg.sim_chicks > 32) {
+        CS_LOGW("MAIN", "Clamping --sim-chicks %d -> 32", cfg.sim_chicks);
+        cfg.sim_chicks = 32;
+    }
     cfg.enable_jpeg_preview = (cfg.venc_chn >= 0) ? 1 : 0;
 
     signal(SIGPIPE, SIG_IGN);
@@ -128,12 +207,18 @@ int main(int argc, char *argv[]) {
     curl_global_init(CURL_GLOBAL_DEFAULT);
 #endif
 
+    CS_LOGI("MAIN", "Starting ChickSight Pure-C backend logLevel=%s port=%d camPort=%d db=%s model=%s type=%s vpss=(%d,%d) venc=%d workers=%d",
+            cs_log_level_name(cs_log_get_level()), cfg.port, cfg.camera_port,
+            cfg.db_path, cfg.model_path[0] ? cfg.model_path : "<none>",
+            cfg.model_type, cfg.vpss_grp, cfg.vpss_chn, cfg.venc_chn, cfg.worker_threads);
+
     cs_store_t *store = cs_store_create(cfg.db_path);
     cs_ws_hub_t *ws_hub = cs_ws_hub_create();
     cs_pipeline_t *pipeline = cs_pipeline_start(&cfg, store, ws_hub);
     cs_http_server_t *server = cs_http_server_start(&cfg, store, ws_hub, pipeline);
     if (!store || !ws_hub || !pipeline || !server) {
-        fprintf(stderr, "Failed to initialize ChickSight C backend\n");
+        CS_LOGE("MAIN", "Failed to initialize ChickSight C backend (store=%p ws=%p pipe=%p srv=%p)",
+                (void *)store, (void *)ws_hub, (void *)pipeline, (void *)server);
         cs_http_server_stop(server);
         cs_pipeline_stop(pipeline);
         cs_ws_hub_destroy(ws_hub);
@@ -159,6 +244,12 @@ int main(int argc, char *argv[]) {
         cs_sleep_ms(200);
     }
 
+    cs_pipeline_stats_t final_ps;
+    cs_pipeline_get_stats(pipeline, &final_ps);
+    CS_LOGI("MAIN", "Shutdown requested (captured=%llu inferred=%llu dropped=%llu)",
+            (unsigned long long)final_ps.captured_frames,
+            (unsigned long long)final_ps.inferred_frames,
+            (unsigned long long)final_ps.dropped_frames);
     printf("Shutting down ChickSight C Backend...\n");
     cs_http_server_stop(server);
     cs_pipeline_stop(pipeline);

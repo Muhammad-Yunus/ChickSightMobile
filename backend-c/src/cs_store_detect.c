@@ -118,8 +118,12 @@ static void apply_detection_locked(struct cs_store *s, int user_id, const cJSON 
     cJSON *jcap = cJSON_GetObjectItemCaseSensitive(cfg, "targetBoxCapacity");
     cs_line_orientation_t ori = cs_parse_orientation(cJSON_IsString(jori) ? jori->valuestring : NULL);
     cs_line_direction_t dir = cs_parse_direction(cJSON_IsString(jdir) ? jdir->valuestring : NULL, ori);
-    double line_pos = cJSON_IsNumber(jpos) ? jpos->valuedouble : 0.55;
-    int cfg_cap = cJSON_IsNumber(jcap) ? (int)jcap->valuedouble : 100;
+    double line_pos = (cJSON_IsNumber(jpos) && isfinite(jpos->valuedouble)) ? jpos->valuedouble : 0.55;
+    if (line_pos < 0.1) line_pos = 0.1;
+    if (line_pos > 0.9) line_pos = 0.9;
+    int cfg_cap = (cJSON_IsNumber(jcap) && isfinite(jcap->valuedouble)) ? (int)llround(jcap->valuedouble) : 100;
+    if (cfg_cap < 1) cfg_cap = 1;
+    if (cfg_cap > 2000) cfg_cap = 2000;
     if (raw_payload == NULL && parsed->lines_count == 0) {
         cs_counting_line_t def_line = cs_config_to_counting_line(line_pos, dir);
         cs_finalize_native_boxes(parsed, &def_line);
@@ -228,89 +232,115 @@ static void apply_detection_locked(struct cs_store *s, int user_id, const cJSON 
     if (should_persist) {
         set_last_persisted_ms_locked(s, user_id, now_ms);
         cJSON *boxes_arr = cJSON_CreateArray();
-        for (int i = 0; i < parsed->boxes_count; i++) {
-            const cs_detected_box_t *b = &parsed->boxes[i];
-            cJSON *jb = cJSON_CreateObject();
-            cJSON_AddNumberToObject(jb, "x", b->x);
-            cJSON_AddNumberToObject(jb, "y", b->y);
-            cJSON_AddNumberToObject(jb, "w", b->w);
-            cJSON_AddNumberToObject(jb, "h", b->h);
-            cJSON_AddNumberToObject(jb, "conf", b->conf);
-            cJSON_AddStringToObject(jb, "label", b->label);
-            if (b->has_track_id) cJSON_AddStringToObject(jb, "trackId", b->track_id);
-            cJSON_AddBoolToObject(jb, "pastLine", b->past_line);
-            cJSON_AddItemToArray(boxes_arr, jb);
-        }
-        char now_iso[40];
-        cs_iso_utc_now(now_iso, sizeof(now_iso));
         cJSON *snap = cJSON_CreateObject();
-        cJSON_AddNumberToObject(snap, "id", cs_next_seq_locked(s, "snapshot"));
-        cJSON_AddNumberToObject(snap, "userId", user_id);
-        cJSON_AddItemToObject(snap, "batchId", active_bid > 0 ? cJSON_CreateNumber(active_bid) : cJSON_CreateNull());
-        cJSON_AddNumberToObject(snap, "totalCount", parsed->total_count);
-        cJSON_AddNumberToObject(snap, "avgConfidence", parsed->avg_confidence);
-        cJSON_AddNumberToObject(snap, "inferenceMs", parsed->inference_ms);
-        cJSON_AddNumberToObject(snap, "fps", parsed->fps);
-        cJSON_AddStringToObject(snap, "source", source);
-        cJSON_AddItemToObject(snap, "boxes", boxes_arr);
-        cJSON_AddStringToObject(snap, "recordedAt", now_iso);
+        if (boxes_arr && snap) {
+            for (int i = 0; i < parsed->boxes_count; i++) {
+                const cs_detected_box_t *b = &parsed->boxes[i];
+                cJSON *jb = cJSON_CreateObject();
+                if (!jb) continue;
+                cJSON_AddNumberToObject(jb, "x", b->x);
+                cJSON_AddNumberToObject(jb, "y", b->y);
+                cJSON_AddNumberToObject(jb, "w", b->w);
+                cJSON_AddNumberToObject(jb, "h", b->h);
+                cJSON_AddNumberToObject(jb, "conf", b->conf);
+                cJSON_AddStringToObject(jb, "label", b->label);
+                if (b->has_track_id) cJSON_AddStringToObject(jb, "trackId", b->track_id);
+                cJSON_AddBoolToObject(jb, "pastLine", b->past_line);
+                cJSON_AddItemToArray(boxes_arr, jb);
+            }
+            char now_iso[40];
+            cs_iso_utc_now(now_iso, sizeof(now_iso));
+            int snap_id = cs_next_seq_locked(s, "snapshot");
+            cJSON_AddNumberToObject(snap, "id", snap_id);
+            cJSON_AddNumberToObject(snap, "userId", user_id);
+            cJSON_AddItemToObject(snap, "batchId", active_bid > 0 ? cJSON_CreateNumber(active_bid) : cJSON_CreateNull());
+            cJSON_AddNumberToObject(snap, "totalCount", parsed->total_count);
+            cJSON_AddNumberToObject(snap, "avgConfidence", parsed->avg_confidence);
+            cJSON_AddNumberToObject(snap, "inferenceMs", parsed->inference_ms);
+            cJSON_AddNumberToObject(snap, "fps", parsed->fps);
+            cJSON_AddStringToObject(snap, "source", source);
+            cJSON_AddItemToObject(snap, "boxes", boxes_arr);
+            cJSON_AddStringToObject(snap, "recordedAt", now_iso);
 
-        cJSON *snaps = cJSON_GetObjectItemCaseSensitive(s->db, "detectionSnapshots");
-        cJSON_AddItemToArray(snaps, snap);
-        trim_json_array_tail(snaps, 500);
-        *out_saved_snap = snap;
-        *out_persisted = true;
+            cJSON *snaps = cJSON_GetObjectItemCaseSensitive(s->db, "detectionSnapshots");
+            cJSON_AddItemToArray(snaps, snap);
+            trim_json_array_tail(snaps, 500);
+            *out_saved_snap = snap;
+            *out_persisted = true;
+            CS_LOGD("STORE", "Persisted snapshot id=%d user=%d total=%d src=%s",
+                    snap_id, user_id, parsed->total_count, source);
 
-        int target_cap = active_batch
-            ? cs_jint(active_batch, "targetCount", cfg_cap)
-            : cfg_cap;
-        int eff_total = active_batch
-            ? cs_jint(active_batch, "countedTotal", parsed->total_count)
-            : parsed->total_count;
-        cJSON *alerts = cJSON_GetObjectItemCaseSensitive(s->db, "alerts");
+            int target_cap = active_batch
+                ? cs_jint(active_batch, "targetCount", cfg_cap)
+                : cfg_cap;
+            int eff_total = active_batch
+                ? cs_jint(active_batch, "countedTotal", parsed->total_count)
+                : parsed->total_count;
+            cJSON *alerts = cJSON_GetObjectItemCaseSensitive(s->db, "alerts");
 
-        if (eff_total > target_cap) {
-            cJSON *a1 = cJSON_CreateObject();
-            cJSON_AddNumberToObject(a1, "id", cs_next_seq_locked(s, "alert"));
-            cJSON_AddNumberToObject(a1, "userId", user_id);
-            cJSON_AddStringToObject(a1, "severity", "critical");
-            cJSON_AddStringToObject(a1, "title", "Target Sesi DOC Terlampaui");
-            char msg[256];
-            snprintf(msg, sizeof(msg),
-                     "Total hitungan mencapai %d ekor DOC (target %d ekor). Periksa arus prosotan.",
-                     eff_total, target_cap);
-            cJSON_AddStringToObject(a1, "message", msg);
-            cJSON_AddBoolToObject(a1, "isRead", false);
-            cJSON_AddStringToObject(a1, "createdAt", now_iso);
-            cJSON_AddItemToArray(alerts, a1);
-            cJSON *ws_a = cJSON_CreateObject();
-            cJSON_AddStringToObject(ws_a, "type", "alert:new");
-            cJSON_AddNumberToObject(ws_a, "userId", user_id);
-            cJSON_AddItemToObject(ws_a, "alert", cJSON_Duplicate(a1, true));
-            emit->alert_ws_json[emit->alert_ws_count++] = cJSON_PrintUnformatted(ws_a);
-            cJSON_Delete(ws_a);
-        } else if (parsed->total_count >= 10) {
-            cJSON *a2 = cJSON_CreateObject();
-            cJSON_AddNumberToObject(a2, "id", cs_next_seq_locked(s, "alert"));
-            cJSON_AddNumberToObject(a2, "userId", user_id);
-            cJSON_AddStringToObject(a2, "severity", "warning");
-            cJSON_AddStringToObject(a2, "title", "Kepadatan Tinggi di Prosotan");
-            char msg[256];
-            snprintf(msg, sizeof(msg),
-                     "Terdeteksi %d ekor sekaligus di jalur prosotan. Periksa kelancaran luncuran DOC.",
-                     parsed->total_count);
-            cJSON_AddStringToObject(a2, "message", msg);
-            cJSON_AddBoolToObject(a2, "isRead", false);
-            cJSON_AddStringToObject(a2, "createdAt", now_iso);
-            cJSON_AddItemToArray(alerts, a2);
-            cJSON *ws_a = cJSON_CreateObject();
-            cJSON_AddStringToObject(ws_a, "type", "alert:new");
-            cJSON_AddNumberToObject(ws_a, "userId", user_id);
-            cJSON_AddItemToObject(ws_a, "alert", cJSON_Duplicate(a2, true));
-            emit->alert_ws_json[emit->alert_ws_count++] = cJSON_PrintUnformatted(ws_a);
-            cJSON_Delete(ws_a);
+            if (eff_total > target_cap) {
+                cJSON *a1 = cJSON_CreateObject();
+                if (a1) {
+                    cJSON_AddNumberToObject(a1, "id", cs_next_seq_locked(s, "alert"));
+                    cJSON_AddNumberToObject(a1, "userId", user_id);
+                    cJSON_AddStringToObject(a1, "severity", "critical");
+                    cJSON_AddStringToObject(a1, "title", "Target Sesi DOC Terlampaui");
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "Total hitungan mencapai %d ekor DOC (target %d ekor). Periksa arus prosotan.",
+                             eff_total, target_cap);
+                    cJSON_AddStringToObject(a1, "message", msg);
+                    cJSON_AddBoolToObject(a1, "isRead", false);
+                    cJSON_AddStringToObject(a1, "createdAt", now_iso);
+                    cJSON_AddItemToArray(alerts, a1);
+                    if (emit->alert_ws_count < 2) {
+                        cJSON *ws_a = cJSON_CreateObject();
+                        if (ws_a) {
+                            cJSON_AddStringToObject(ws_a, "type", "alert:new");
+                            cJSON_AddNumberToObject(ws_a, "userId", user_id);
+                            cJSON_AddItemToObject(ws_a, "alert", cJSON_Duplicate(a1, true));
+                            emit->alert_ws_json[emit->alert_ws_count++] = cJSON_PrintUnformatted(ws_a);
+                            cJSON_Delete(ws_a);
+                        }
+                    }
+                    CS_LOGW("ALERT", "Target exceeded user=%d eff_total=%d target=%d",
+                            user_id, eff_total, target_cap);
+                }
+            } else if (parsed->total_count >= 10) {
+                cJSON *a2 = cJSON_CreateObject();
+                if (a2) {
+                    cJSON_AddNumberToObject(a2, "id", cs_next_seq_locked(s, "alert"));
+                    cJSON_AddNumberToObject(a2, "userId", user_id);
+                    cJSON_AddStringToObject(a2, "severity", "warning");
+                    cJSON_AddStringToObject(a2, "title", "Kepadatan Tinggi di Prosotan");
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "Terdeteksi %d ekor sekaligus di jalur prosotan. Periksa kelancaran luncuran DOC.",
+                             parsed->total_count);
+                    cJSON_AddStringToObject(a2, "message", msg);
+                    cJSON_AddBoolToObject(a2, "isRead", false);
+                    cJSON_AddStringToObject(a2, "createdAt", now_iso);
+                    cJSON_AddItemToArray(alerts, a2);
+                    if (emit->alert_ws_count < 2) {
+                        cJSON *ws_a = cJSON_CreateObject();
+                        if (ws_a) {
+                            cJSON_AddStringToObject(ws_a, "type", "alert:new");
+                            cJSON_AddNumberToObject(ws_a, "userId", user_id);
+                            cJSON_AddItemToObject(ws_a, "alert", cJSON_Duplicate(a2, true));
+                            emit->alert_ws_json[emit->alert_ws_count++] = cJSON_PrintUnformatted(ws_a);
+                            cJSON_Delete(ws_a);
+                        }
+                    }
+                    CS_LOGW("ALERT", "High slide density user=%d totalCount=%d",
+                            user_id, parsed->total_count);
+                }
+            }
+            trim_json_array_tail(alerts, 200);
+        } else {
+            cJSON_Delete(boxes_arr);
+            cJSON_Delete(snap);
+            CS_LOGE("STORE", "Failed allocating snapshot JSON (OOM)");
         }
-        trim_json_array_tail(alerts, 200);
     }
 
     if (*out_persisted || batch_updated) {
@@ -318,12 +348,14 @@ static void apply_detection_locked(struct cs_store *s, int user_id, const cJSON 
     }
 
     cJSON *ws_msg = cJSON_CreateObject();
-    cJSON_AddStringToObject(ws_msg, "type", "detection:frame");
-    cJSON_AddNumberToObject(ws_msg, "userId", user_id);
-    cJSON_AddStringToObject(ws_msg, "source", source);
-    cJSON_AddItemToObject(ws_msg, "frame", cs_parsed_frame_to_json(parsed, false));
-    emit->frame_ws_json = cJSON_PrintUnformatted(ws_msg);
-    cJSON_Delete(ws_msg);
+    if (ws_msg) {
+        cJSON_AddStringToObject(ws_msg, "type", "detection:frame");
+        cJSON_AddNumberToObject(ws_msg, "userId", user_id);
+        cJSON_AddStringToObject(ws_msg, "source", source);
+        cJSON_AddItemToObject(ws_msg, "frame", cs_parsed_frame_to_json(parsed, false));
+        emit->frame_ws_json = cJSON_PrintUnformatted(ws_msg);
+        cJSON_Delete(ws_msg);
+    }
 }
 
 int cs_store_save_snapshot_http(struct cs_store *store, const char *token, const cJSON *body,
@@ -435,8 +467,14 @@ int cs_store_get_tpu_targets(struct cs_store *store, cs_tpu_user_target_t *out_t
 
         cs_tpu_user_target_t *t = &out_targets[count++];
         t->user_id = uid;
-        t->confidence_threshold = cJSON_IsNumber(jct) ? jct->valuedouble : 0.45;
-        t->line_position = cJSON_IsNumber(jlp) ? jlp->valuedouble : 0.55;
+        double ct = (cJSON_IsNumber(jct) && isfinite(jct->valuedouble)) ? jct->valuedouble : 0.45;
+        if (ct < 0.1) ct = 0.1;
+        if (ct > 0.99) ct = 0.99;
+        double lp = (cJSON_IsNumber(jlp) && isfinite(jlp->valuedouble)) ? jlp->valuedouble : 0.55;
+        if (lp < 0.1) lp = 0.1;
+        if (lp > 0.9) lp = 0.9;
+        t->confidence_threshold = ct;
+        t->line_position = lp;
         cs_line_orientation_t ori = cs_parse_orientation(cJSON_IsString(jori) ? jori->valuestring : NULL);
         t->line_direction = cs_parse_direction(cJSON_IsString(jdir) ? jdir->valuestring : NULL, ori);
         t->coord_format = cs_parse_coord_format(cJSON_IsString(jcf) ? jcf->valuestring : NULL);
