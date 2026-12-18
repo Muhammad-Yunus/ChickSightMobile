@@ -331,15 +331,13 @@ static void test_yolo_post_pipeline(void) {
         box20[(side * 16 + 2) * gh * gw + gy * gw + gx] = 80; /* sharp peak at bin 2 => dist ~ 2.0 */
     }
 
-    float dummy_zero[4] = { -10.0f, -10.0f, -10.0f, -10.0f };
     cs_yolo_tensor_view_t outs6[6];
     memset(outs6, 0, sizeof(outs6));
-    /* Unused scales 80x80 and 40x40 minimally represented via 1x1 dummy grids or stride 32 alone */
+    /* Stride 32 split DFL head (box[64] + cls[2]) */
     outs6[0].data = box20; outs6[0].fmt = CS_TENSOR_INT8; outs6[0].qscale = 10.0f;
     outs6[0].dim_count = 4; outs6[0].dims[0] = 1; outs6[0].dims[1] = 64; outs6[0].dims[2] = gh; outs6[0].dims[3] = gw;
     outs6[1].data = cls20; outs6[1].fmt = CS_TENSOR_INT8; outs6[1].qscale = 10.0f;
     outs6[1].dim_count = 4; outs6[1].dims[0] = 1; outs6[1].dims[1] = 2; outs6[1].dims[2] = gh; outs6[1].dims[3] = gw;
-    (void)dummy_zero;
 
     char labels[2][33] = {"DOC", "Defect"};
     cs_detected_box_t dets[16];
@@ -368,6 +366,20 @@ static void test_yolo_post_pipeline(void) {
     int n1 = cs_yolo_decode_outputs(&out1, 1, &lb, 0.45f, 0.45f, labels, 2, dets, 16);
     assert(n1 == 1); /* second overlapping box suppressed by NMS; third below conf */
     assert(fabs(dets[0].conf - 0.92) < 1e-4);
+
+    /* 4. Test post-NMS [1, 2, 6] output format */
+    float post2[2 * 6] = {
+        280.0f, 280.0f, 360.0f, 360.0f, 0.88f, 1.0f,
+        100.0f, 100.0f, 140.0f, 140.0f, 0.20f, 0.0f
+    };
+    cs_yolo_tensor_view_t out_post;
+    memset(&out_post, 0, sizeof(out_post));
+    out_post.data = post2; out_post.fmt = CS_TENSOR_FP32; out_post.qscale = 1.0f;
+    out_post.dim_count = 3; out_post.dims[0] = 1; out_post.dims[1] = 2; out_post.dims[2] = 6;
+    int n_post = cs_yolo_decode_outputs(&out_post, 1, &lb, 0.45f, 0.45f, labels, 2, dets, 16);
+    assert(n_post == 1);
+    assert(strcmp(dets[0].label, "Defect") == 0);
+    assert(fabs(dets[0].conf - 0.88) < 1e-4);
 
     printf("[PASS] test_yolo_post_pipeline\n");
 }

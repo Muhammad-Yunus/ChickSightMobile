@@ -502,7 +502,9 @@ static void decode_single_head(const cs_yolo_tensor_view_t *t,
     bool ch_first = false;
 
     if (t->dim_count == 3 && t->dims[0] == 1) {
-        if (t->dims[1] < t->dims[2] && t->dims[1] >= 5 && t->dims[1] <= 256) {
+        if (t->dims[1] >= 5 && t->dims[1] <= 256 &&
+            (t->dims[2] < 5 || t->dims[2] > 300 ||
+             (t->dims[1] < t->dims[2] && t->dims[2] != 6))) {
             /* [1, 4+nc, N] (standard Ultralytics ONNX output) */
             cols = t->dims[1];
             rows = t->dims[2];
