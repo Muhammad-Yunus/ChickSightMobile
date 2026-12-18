@@ -525,7 +525,7 @@ static bool map_vframe_planes(cs_sg2002_ctx_t *ctx, const VIDEO_FRAME_S *vf,
         out_img->fmt = CS_PIX_BGR888_PLANAR; planes = 3;
     } else if (pf == PIXEL_FORMAT_NV21) {
         out_img->fmt = CS_PIX_NV21; planes = 2;
-    } else if (pf == PIXEL_FORMAT_NV12 || pf == PIXEL_FORMAT_YUV_SEMIPLANAR_420) {
+    } else if (pf == PIXEL_FORMAT_NV12) {
         out_img->fmt = CS_PIX_NV12; planes = 2;
     } else if (pf == PIXEL_FORMAT_YUV_PLANAR_420) {
         out_img->fmt = CS_PIX_YUV420P; planes = 3;
