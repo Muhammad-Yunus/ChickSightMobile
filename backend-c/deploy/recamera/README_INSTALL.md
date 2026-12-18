@@ -2,13 +2,15 @@
 
 Paket ZIP ini berisi binary C kompilasi silang RISC-V (`riscv64-unknown-linux-musl`) yang siap dijalankan di **Seeed Studio reCamera (SG2002 / eMMC)** sebagai pengganti langsung Node-RED + runner `sscma-node`, lengkap dengan init script `/etc/init.d/S92chicksight` dan script instalasi.
 
+Backend Pure-C ini menjalankan inferensi `.cvimodel` (YOLOv11 / YOLOv8) secara langsung ke TPU SG2002 menggunakan **library bawaan reCamera OS** (`/mnt/system/lib/libcviruntime.so`, `/mnt/system/lib/libcvikernel.so`, dan `/mnt/system/usr/lib/libvpss.so`) — **tanpa memerlukan `libtdl_core.so`**.
+
 ## Isi Paket Bundle
 
-- `chicksight-backend` — Binary ELF 64-bit RISC-V (`musl`) hasil kompilasi dengan dukungan `TDL SDK` + `CVI VPSS` (menggunakan dynamic runtime loader `dlopen` ke `libtdl_core.so` & `libvpss.so`).
+- `chicksight-backend` — Binary ELF 64-bit RISC-V (`musl`) dengan dukungan `CVI Runtime` + `CVI VPSS` (+ fallback opsional `libtdl_core.so` bila tersedia).
 - `init.d/S92chicksight` — Init script SysVinit/BusyBox untuk auto-start saat boot serta kontrol `start|stop|restart|status`.
-- `chicksight.conf` — File konfigurasi port, path `.cvimodel`, channel VPSS/VENC, label kelas, dan path database.
-- `install.sh` — Script instalasi otomatis (sekaligus menghentikan & mencadangkan `S03node-red`, `S91sscma-node`, dan `S93sscma-supervisor` agar tidak bentrok port `1880`/`8090` maupun akses hardware TPU/VPSS).
-- `uninstall.sh` — Script rollback untuk menghapus service ChickSight dan memulihkan service bawaan reCamera.
+- `chicksight.conf` — File konfigurasi port, path `.cvimodel` (`/userdata/Models/model.cvimodel`), database (`/userdata/chicksight/chicksight-db.json`), channel VPSS/VENC, dan library path.
+- `install.sh` — Script instalasi otomatis (remount `/` bila *read-only*, menyalin binary & init script, membuat symlink library `/mnt/system/...` ke `/opt/chicksight/lib/`, memigrasikan config lama dari `/mnt/data/chicksight` ke `/userdata/chicksight`, serta menghentikan & mencadangkan `S03node-red`, `S91sscma-node`, dan `S93sscma-supervisor`).
+- `uninstall.sh` — Script rollback untuk menghapus service ChickSight dan memulihkan service bawaan reCamera (data di `/userdata/chicksight` tetap aman).
 - `SHA256SUMS.txt` — Checksum integritas file paket.
 
 ---
@@ -18,15 +20,14 @@ Paket ZIP ini berisi binary C kompilasi silang RISC-V (`riscv64-unknown-linux-mu
 Dari komputer/laptop Anda, kirim file ZIP ke reCamera (ganti `192.168.42.1` sesuai IP hotspot atau LAN kamera):
 
 ```bash
-scp chicksight-backend-recamera-sg2002-riscv64-musl.zip root@192.168.42.1:/tmp/
+scp chicksight-backend-recamera-sg2002-riscv64-musl.zip root@192.168.42.1:/userdata/
 ssh root@192.168.42.1
 ```
 
-Di terminal SSH reCamera:
+Di terminal SSH reCamera (partisi `/userdata` bersifat read-write dengan kapasitas besar):
 
 ```sh
-cd /tmp
-unzip -o chicksight-backend-recamera-sg2002-riscv64-musl.zip -d /tmp/chicksight-pkg
+unzip -o /userdata/chicksight-backend-recamera-sg2002-riscv64-musl.zip -d /tmp/chicksight-pkg
 cd /tmp/chicksight-pkg
 sha256sum -c SHA256SUMS.txt
 ```
@@ -40,24 +41,25 @@ sh install.sh
 ```
 
 Yang dilakukan `install.sh`:
-1. Menyalin binary ke `/opt/chicksight/bin/chicksight-backend`.
-2. Membuat konfigurasi `/opt/chicksight/chicksight.conf` (konfigurasi lama tidak akan tertimpa jika sudah ada).
-3. Menghentikan & memindahkan sementara `/etc/init.d/S03node-red`, `S91sscma-node`, dan `S93sscma-supervisor` ke `/etc/init.d/disabled/` agar port `1880`, `8090`, dan TPU SG2002 tidak saling mengunci.
-4. Memasang `/etc/init.d/S92chicksight` dan langsung menjalankan layanan.
-5. Memeriksa status melalui `http://127.0.0.1:1880/api/health`.
+1. Memastikan init script `init.d/S92chicksight` valid & tidak kosong, serta melakukan `mount -o remount,rw /` otomatis jika rootfs `/` berstatus *read-only*.
+2. Menyalin binary ke `/opt/chicksight/bin/chicksight-backend`.
+3. Membuat direktori data persistensi pada partisi *read-write* `/userdata/chicksight/`.
+4. Menautkan (*symlink*) library bawaan reCamera (`libvpss.so`, `libcviruntime.so`, `libcvikernel.so`, `libsys.so`, `libvenc.so`) ke `/opt/chicksight/lib/`.
+5. Membuat `/opt/chicksight/chicksight.conf` dengan default `/userdata/Models/model.cvimodel` & `CHICKSIGHT_MODEL_TYPE="yolov11"` (konfigurasi lama tetap dipertahankan & path `/mnt/data/chicksight` dimigrasikan otomatis).
+6. Menghentikan & memindahkan sementara `/etc/init.d/S03node-red`, `S91sscma-node`, dan `S93sscma-supervisor` ke `/etc/init.d/disabled/` agar port `1880`, `8090`, dan TPU SG2002 tidak saling mengunci.
+7. Memasang `/etc/init.d/S92chicksight`, menjalankan layanan, lalu memeriksa `http://127.0.0.1:1880/api/health`.
 
 ---
 
-## 3. Memasang Model `.cvimodel` & Library Runtime TDL/VPSS
+## 3. Model `.cvimodel` & Konfigurasi Opsional
 
-1. Letakkan model YOLO DOC (`.cvimodel`) beserta file pendamping `<nama_model>.json` (format SSCMA berisi `"classes": [...]` dan `"tscore"`) ke:
-   - `/mnt/data/chicksight/doc_yolov8.cvimodel`
-   - `/mnt/data/chicksight/doc_yolov8.json`
-2. Pastikan `libtdl_core.so` dan `libvpss.so` (serta library dependensi `cvi_mpi` / `cviruntime`) tersedia di salah satu path berikut di reCamera:
-   - `/usr/lib/` atau `/mnt/system/lib/` atau `/mnt/system/usr/lib/`
-   - Atau letakkan langsung di `/opt/chicksight/lib/`
-   > Jika library `.so` TDL/VPSS belum tersedia saat boot, backend tetap berjalan normal untuk REST API (`:1880`), WebSocket `/ws/live`, dan HTTP ingest (`POST /api/ingest/detections`), dengan status detail tercatat di `/var/log/chicksight-backend.log` dan `/api/health`.
-3. Sesuaikan pengaturan bila perlu di `/opt/chicksight/chicksight.conf` (misalnya `CHICKSIGHT_MODEL`, `CHICKSIGHT_VPSS_CHN`, `CHICKSIGHT_JPEG_VPSS_CHN`, `CHICKSIGHT_VENC_CHN`, atau `CHICKSIGHT_LABELS`), lalu restart:
+Secara bawaan `chicksight.conf` sudah mengarah ke model stok reCamera pada partisi `/userdata`:
+- `/userdata/Models/model.cvimodel`
+- `/userdata/Models/model.json` (berisi `"classes"`, `"tscore"`, `"tiou"`, dan ukuran input bila ada)
+
+Jika Anda ingin mengganti model, tipe model (`yolov11`, `yolov8`, dll.), atau parameter VPSS/VENC:
+1. Edit `/opt/chicksight/chicksight.conf`
+2. Restart layanan:
    ```sh
    /etc/init.d/S92chicksight restart
    ```
@@ -66,17 +68,18 @@ Yang dilakukan `install.sh`:
 
 ## 4. Verifikasi & Hubungkan ChickSight Mobile
 
-Cek layanan & log di reCamera:
+Cek layanan, `/api/health`, dan log di reCamera:
 
 ```sh
 /etc/init.d/S92chicksight status
+wget -q -O - http://127.0.0.1:1880/api/health
 tail -f /var/log/chicksight-backend.log
 ```
 
 Pada aplikasi **ChickSight Mobile**:
-- Hubungkan HP ke Wi-Fi / Hotspot reCamera (`192.168.42.1`).
-- Di layar Login atau tab **Kamera**, masukkan URL server `http://192.168.42.1:1880` (atau tekan **Pindai**).
-- Stream deteksi langsung pada port `8090` (`ws://192.168.42.1:8090`) juga tersedia otomatis.
+- Hubungkan HP ke Wi-Fi / Hotspot reCamera (`192.168.42.1` atau IP LAN kamera).
+- Di layar Login atau tab **Kamera**, masukkan URL server `http://<IP_KAMERA>:1880` (atau tekan **Pindai**).
+- Stream deteksi langsung pada port `8090` (`ws://<IP_KAMERA>:8090`) juga tersedia otomatis.
 
 ---
 

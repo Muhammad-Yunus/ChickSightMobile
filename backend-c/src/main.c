@@ -28,7 +28,7 @@ static void print_usage(const char *prog) {
     printf("  --camera-port <int>   Direct reCamera WS stream port (default: 8090, 0=off)\n");
     printf("  --db <path>           JSON DB path (default: ./chicksight-db.json)\n");
     printf("  --model <path>        Path to SG2002 .cvimodel file\n");
-    printf("  --model-type <name>   yolov8|yolov8_coco80|yolov5|yolov10|yolox (default: yolov8)\n");
+    printf("  --model-type <name>   yolov8|yolov11|yolov8_coco80|yolov5|yolov10|yolox (default: yolov8)\n");
     printf("  --model-config <json> Optional TDL model config JSON string/path\n");
     printf("  --vpss-grp <int>      SG2002 VPSS group ID (default: 0)\n");
     printf("  --vpss-chn <int>      SG2002 VPSS channel ID (default: 0)\n");

@@ -1,0 +1,166 @@
+#!/bin/sh
+# ChickSight Pure-C SG2002 Backend init script for Seeed reCamera (BusyBox SysVinit)
+
+NAME="chicksight-backend"
+CONF_FILE="/opt/chicksight/chicksight.conf"
+PIDFILE="/var/run/chicksight-backend.pid"
+LOGFILE="/var/log/chicksight-backend.log"
+
+# Defaults (overridden by chicksight.conf)
+CHICKSIGHT_BIN="/opt/chicksight/bin/chicksight-backend"
+CHICKSIGHT_PORT="1880"
+CHICKSIGHT_CAMERA_PORT="8090"
+CHICKSIGHT_DB="/userdata/chicksight/chicksight-db.json"
+CHICKSIGHT_MODEL="/userdata/Models/model.cvimodel"
+CHICKSIGHT_MODEL_TYPE="yolov11"
+CHICKSIGHT_MODEL_CONFIG="/userdata/Models/model.json"
+CHICKSIGHT_VPSS_GRP="0"
+CHICKSIGHT_VPSS_CHN="0"
+CHICKSIGHT_VPSS_DEV="0"
+CHICKSIGHT_VENC_CHN="1"
+CHICKSIGHT_JPEG_VPSS_CHN="-1"
+CHICKSIGHT_LABELS=""
+CHICKSIGHT_WORKERS="4"
+CHICKSIGHT_LIB_PATH="/opt/chicksight/lib:/userdata/chicksight/lib:/mnt/system/lib:/mnt/system/usr/lib:/mnt/system/usr/lib/3rd:/usr/lib:/usr/local/lib"
+CHICKSIGHT_EXTRA_ARGS=""
+
+if [ -f "$CONF_FILE" ]; then
+    # shellcheck disable=SC1090
+    . "$CONF_FILE"
+fi
+
+is_running() {
+    if [ -f "$PIDFILE" ]; then
+        PID=$(cat "$PIDFILE" 2>/dev/null || true)
+        if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+start_svc() {
+    if is_running; then
+        echo "$NAME is already running (pid $(cat "$PIDFILE"))."
+        return 0
+    fi
+
+    if [ ! -x "$CHICKSIGHT_BIN" ]; then
+        echo "ERROR: $CHICKSIGHT_BIN not found or not executable." >&2
+        return 1
+    fi
+
+    DB_DIR=$(dirname "$CHICKSIGHT_DB")
+    LOG_DIR=$(dirname "$LOGFILE")
+    mkdir -p "$DB_DIR" "$LOG_DIR" /var/run 2>/dev/null || true
+
+    if [ -n "${CHICKSIGHT_LIB_PATH:-}" ]; then
+        export LD_LIBRARY_PATH="${CHICKSIGHT_LIB_PATH}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
+    if [ -n "${GEMINI_API_KEY:-}" ]; then
+        export GEMINI_API_KEY
+    fi
+
+    set -- \
+        --port "${CHICKSIGHT_PORT:-1880}" \
+        --camera-port "${CHICKSIGHT_CAMERA_PORT:-8090}" \
+        --db "${CHICKSIGHT_DB:-/userdata/chicksight/chicksight-db.json}" \
+        --model-type "${CHICKSIGHT_MODEL_TYPE:-yolov11}" \
+        --vpss-grp "${CHICKSIGHT_VPSS_GRP:-0}" \
+        --vpss-chn "${CHICKSIGHT_VPSS_CHN:-0}" \
+        --vpss-dev "${CHICKSIGHT_VPSS_DEV:-0}" \
+        --venc-chn "${CHICKSIGHT_VENC_CHN:-1}" \
+        --jpeg-vpss-chn "${CHICKSIGHT_JPEG_VPSS_CHN:--1}" \
+        --workers "${CHICKSIGHT_WORKERS:-4}"
+
+    if [ -n "${CHICKSIGHT_MODEL:-}" ]; then
+        set -- "$@" --model "$CHICKSIGHT_MODEL"
+    fi
+    if [ -n "${CHICKSIGHT_MODEL_CONFIG:-}" ]; then
+        set -- "$@" --model-config "$CHICKSIGHT_MODEL_CONFIG"
+    fi
+    if [ -n "${CHICKSIGHT_LABELS:-}" ]; then
+        set -- "$@" --labels "$CHICKSIGHT_LABELS"
+    fi
+
+    echo "Starting $NAME..."
+    # Intentionally allow word splitting for CHICKSIGHT_EXTRA_ARGS
+    # shellcheck disable=SC2086
+    "$CHICKSIGHT_BIN" "$@" $CHICKSIGHT_EXTRA_ARGS </dev/null >>"$LOGFILE" 2>&1 &
+    PID=$!
+    echo "$PID" > "$PIDFILE"
+
+    sleep 1
+    if kill -0 "$PID" 2>/dev/null; then
+        echo "$NAME started (pid $PID)."
+        return 0
+    fi
+
+    echo "ERROR: $NAME failed to start. Check $LOGFILE" >&2
+    rm -f "$PIDFILE"
+    return 1
+}
+
+stop_svc() {
+    if [ ! -f "$PIDFILE" ]; then
+        echo "$NAME is not running (no pidfile)."
+        return 0
+    fi
+
+    PID=$(cat "$PIDFILE" 2>/dev/null || true)
+    if [ -z "$PID" ] || ! kill -0 "$PID" 2>/dev/null; then
+        rm -f "$PIDFILE"
+        echo "$NAME is not running (stale pidfile removed)."
+        return 0
+    fi
+
+    echo "Stopping $NAME (pid $PID)..."
+    kill -TERM "$PID" 2>/dev/null || true
+
+    WAIT=0
+    while [ "$WAIT" -lt 10 ]; do
+        if ! kill -0 "$PID" 2>/dev/null; then
+            break
+        fi
+        sleep 1
+        WAIT=$((WAIT + 1))
+    done
+
+    if kill -0 "$PID" 2>/dev/null; then
+        echo "$NAME did not exit cleanly, sending SIGKILL..."
+        kill -KILL "$PID" 2>/dev/null || true
+    fi
+
+    rm -f "$PIDFILE"
+    echo "$NAME stopped."
+    return 0
+}
+
+status_svc() {
+    if is_running; then
+        echo "$NAME is running (pid $(cat "$PIDFILE"))."
+        return 0
+    fi
+    echo "$NAME is stopped."
+    return 3
+}
+
+case "${1:-}" in
+    start)
+        start_svc
+        ;;
+    stop)
+        stop_svc
+        ;;
+    restart|reload)
+        stop_svc
+        start_svc
+        ;;
+    status)
+        status_svc
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac

@@ -280,12 +280,105 @@ static void test_companion_model_json_labels(void) {
     printf("[PASS] test_companion_model_json_labels\n");
 }
 
+#include "cs_yolo_post.h"
+
+static void test_yolo_post_pipeline(void) {
+    /* 1. Test NV21 -> INT8 NCHW letterbox preprocessing (640x480 -> 640x640) */
+    int src_w = 640, src_h = 480;
+    uint8_t *nv21_y = (uint8_t *)malloc((size_t)(src_w * src_h));
+    uint8_t *nv21_uv = (uint8_t *)malloc((size_t)(src_w * src_h / 2));
+    assert(nv21_y && nv21_uv);
+    memset(nv21_y, 200, (size_t)(src_w * src_h));
+    memset(nv21_uv, 128, (size_t)(src_w * src_h / 2));
+
+    cs_raw_image_t img;
+    memset(&img, 0, sizeof(img));
+    img.width = src_w;
+    img.height = src_h;
+    img.fmt = CS_PIX_NV21;
+    img.planes[0] = nv21_y;
+    img.planes[1] = nv21_uv;
+    img.strides[0] = (uint32_t)src_w;
+    img.strides[1] = (uint32_t)src_w;
+
+    int net_w = 640, net_h = 640;
+    int8_t *in_int8 = (int8_t *)malloc((size_t)(3 * net_w * net_h));
+    assert(in_int8 != NULL);
+    cs_letterbox_t lb;
+    assert(cs_yolo_preprocess_image(&img, net_w, net_h, false, false,
+                                    CS_TENSOR_INT8, 127.0f, 0,
+                                    in_int8, (size_t)(3 * net_w * net_h), &lb));
+    assert(fabsf(lb.scale - 1.0f) < 1e-4f);
+    assert(fabsf(lb.pad_x - 0.0f) < 1e-4f);
+    assert(fabsf(lb.pad_y - 80.0f) < 1e-4f);
+    /* Top border row (y=10) should be letterbox gray 114 -> round(114/255 * 127) = 57 */
+    assert(abs((int)in_int8[10 * net_w + 100] - 57) <= 1);
+    free(nv21_y);
+    free(nv21_uv);
+    free(in_int8);
+
+    /* 2. Test 6-tensor split DFL head decoding (YOLOv11 / YOLOv8 SSCMA layout, INT8 quantized) */
+    const int gh = 20, gw = 20; /* stride = 32 on 640x640 */
+    int8_t *box20 = (int8_t *)calloc((size_t)(64 * gh * gw), sizeof(int8_t));
+    int8_t *cls20 = (int8_t *)malloc((size_t)(2 * gh * gw));
+    assert(box20 && cls20);
+    memset(cls20, -40, (size_t)(2 * gh * gw)); /* -4.0 logit -> ~0.018 score */
+
+    /* Place a high-confidence class 0 ("DOC") detection at grid (gx=10, gy=10) with DFL dist = 2.0 */
+    int gx = 10, gy = 10;
+    cls20[0 * gh * gw + gy * gw + gx] = 30; /* 30 / 10.0 = +3.0 logit -> sigmoid ~ 0.952 */
+    for (int side = 0; side < 4; side++) {
+        box20[(side * 16 + 2) * gh * gw + gy * gw + gx] = 80; /* sharp peak at bin 2 => dist ~ 2.0 */
+    }
+
+    float dummy_zero[4] = { -10.0f, -10.0f, -10.0f, -10.0f };
+    cs_yolo_tensor_view_t outs6[6];
+    memset(outs6, 0, sizeof(outs6));
+    /* Unused scales 80x80 and 40x40 minimally represented via 1x1 dummy grids or stride 32 alone */
+    outs6[0].data = box20; outs6[0].fmt = CS_TENSOR_INT8; outs6[0].qscale = 10.0f;
+    outs6[0].dim_count = 4; outs6[0].dims[0] = 1; outs6[0].dims[1] = 64; outs6[0].dims[2] = gh; outs6[0].dims[3] = gw;
+    outs6[1].data = cls20; outs6[1].fmt = CS_TENSOR_INT8; outs6[1].qscale = 10.0f;
+    outs6[1].dim_count = 4; outs6[1].dims[0] = 1; outs6[1].dims[1] = 2; outs6[1].dims[2] = gh; outs6[1].dims[3] = gw;
+    (void)dummy_zero;
+
+    char labels[2][33] = {"DOC", "Defect"};
+    cs_detected_box_t dets[16];
+    int n_det = cs_yolo_decode_outputs(outs6, 2, &lb, 0.50f, 0.45f, labels, 2, dets, 16);
+    assert(n_det == 1);
+    assert(strcmp(dets[0].label, "DOC") == 0);
+    assert(dets[0].conf > 0.90);
+    /* Box centered near (10.5*32 / 640 = 0.525), width = 4*32/640 = 0.20 */
+    assert(fabs((dets[0].x + dets[0].w * 0.5) - 0.525) < 0.02);
+    assert(fabs(dets[0].w - 0.20) < 0.02);
+    free(box20);
+    free(cls20);
+
+    /* 3. Test 1-tensor raw Ultralytics output [1, 5, 3] with NMS suppression */
+    float raw1[5 * 3] = {
+        /* cx */ 320.0f, 324.0f, 100.0f,
+        /* cy */ 320.0f, 322.0f, 100.0f,
+        /* w  */  80.0f,  80.0f,  60.0f,
+        /* h  */  80.0f,  80.0f,  60.0f,
+        /* sc */  0.92f,  0.80f,  0.20f
+    };
+    cs_yolo_tensor_view_t out1;
+    memset(&out1, 0, sizeof(out1));
+    out1.data = raw1; out1.fmt = CS_TENSOR_FP32; out1.qscale = 1.0f;
+    out1.dim_count = 3; out1.dims[0] = 1; out1.dims[1] = 5; out1.dims[2] = 3;
+    int n1 = cs_yolo_decode_outputs(&out1, 1, &lb, 0.45f, 0.45f, labels, 2, dets, 16);
+    assert(n1 == 1); /* second overlapping box suppressed by NMS; third below conf */
+    assert(fabs(dets[0].conf - 0.92) < 1e-4);
+
+    printf("[PASS] test_yolo_post_pipeline\n");
+}
+
 int main(void) {
     test_crypto_and_rfc6455();
     test_tracker_geometry();
     test_ws_hub_concurrent_safety();
     test_store_and_multithread_pipeline();
     test_companion_model_json_labels();
+    test_yolo_post_pipeline();
     printf("ALL PURE-C UNIT TESTS PASSED!\n");
     return 0;
 }
