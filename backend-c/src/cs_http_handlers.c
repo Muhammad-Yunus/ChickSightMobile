@@ -150,6 +150,8 @@ bool cs_probe_ws_handshake(const char *host, int port, const char *path, int tim
     char resp_buf[1024];
     size_t used = 0;
     int status = 0;
+    const char *hdr_end = NULL;
+    size_t expected_total = 0;
     while (used + 1 < sizeof(resp_buf)) {
         struct pollfd rpfd = { .fd = sock, .events = POLLIN };
         int pr = poll(&rpfd, 1, timeout_ms);
@@ -162,10 +164,30 @@ bool cs_probe_ws_handshake(const char *host, int port, const char *path, int tim
         if (n == 0) break;
         used += (size_t)n;
         resp_buf[used] = '\0';
-        if (strstr(resp_buf, "\r\n\r\n") != NULL) break;
+        if (!hdr_end) {
+            hdr_end = strstr(resp_buf, "\r\n\r\n");
+            if (hdr_end) {
+                (void)sscanf(resp_buf, "HTTP/%*d.%*d %d", &status);
+                /* 101 has no HTTP body; only wait for body when verifying /ws/live 401 auth text */
+                if (!allow_ws_auth_401 || status != 401) break;
+                const char *cl = cs_strcasestr(resp_buf, "\r\nContent-Length:");
+                if (cl && cl < hdr_end) {
+                    size_t hdr_bytes = (size_t)((hdr_end + 4) - resp_buf);
+                    cl += 17;
+                    while (*cl == ' ' || *cl == '\t') cl++;
+                    char *endp = NULL;
+                    unsigned long body_len = strtoul(cl, &endp, 10);
+                    if (endp != cl) {
+                        size_t avail = sizeof(resp_buf) - 1 - hdr_bytes;
+                        expected_total = hdr_bytes + (body_len < avail ? (size_t)body_len : avail);
+                    }
+                }
+            }
+        }
+        if (hdr_end && expected_total > 0 && used >= expected_total) break;
     }
 
-    if (used > 0) {
+    if (status == 0 && used > 0) {
         (void)sscanf(resp_buf, "HTTP/%*d.%*d %d", &status);
     }
     if (out_status) *out_status = status;
