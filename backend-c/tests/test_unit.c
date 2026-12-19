@@ -470,8 +470,8 @@ static void test_hardening_edge_cases(void) {
     assert(!cs_did_track_cross_line(0.5, 0.4, 0.5, 0.6, NULL, CS_DIR_TOP_TO_BOTTOM));
     assert(!cs_did_track_cross_line(NAN, 0.4, 0.5, 0.6, &line, CS_DIR_TOP_TO_BOTTOM));
     assert(!cs_did_track_cross_line(0.5, 0.4, INFINITY, 0.6, &line, CS_DIR_TOP_TO_BOTTOM));
-    assert(cs_signed_perp_distance(0.5, 0.5, NULL) == 0.0);
-    assert(cs_signed_perp_distance(NAN, 0.5, &line) == 0.0);
+    assert(cs_signed_perp_distance(0.5, 0.5, NULL, CS_DIR_TOP_TO_BOTTOM) == 0.0);
+    assert(cs_signed_perp_distance(NAN, 0.5, &line, CS_DIR_TOP_TO_BOTTOM) == 0.0);
 
     /* 5. YOLO preprocess & decode invalid/NaN/bounds safety */
     uint8_t dummy_rgb[64 * 64 * 3];
@@ -545,7 +545,9 @@ static void test_hardening_edge_cases(void) {
     int cfd = mkstemp(corrupt_db);
     assert(cfd >= 0);
     const char *garbage = "{corrupt-not-json!!!";
-    assert(write(cfd, garbage, strlen(garbage)) == (ssize_t)strlen(garbage));
+    ssize_t wn = write(cfd, garbage, strlen(garbage));
+    assert(wn == (ssize_t)strlen(garbage));
+    (void)wn;
     close(cfd);
 
     cs_store_t *recovered = cs_store_create(corrupt_db);

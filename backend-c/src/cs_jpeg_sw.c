@@ -280,11 +280,12 @@ static void sample_ycbcr(const cs_raw_image_t *img, int x, int y,
     if (px < 0) px = 0;
     if (py < 0) py = 0;
 
-    int s0 = img->strides[0] > 0 ? img->strides[0]
+    int s0 = img->strides[0] > 0 ? (int)img->strides[0]
            : ((img->fmt == CS_PIX_RGB888 || img->fmt == CS_PIX_BGR888) ? img->width * 3 : img->width);
-    int s1 = img->strides[1] > 0 ? img->strides[1]
+    int s1 = img->strides[1] > 0 ? (int)img->strides[1]
            : (img->fmt == CS_PIX_YUV420P ? (img->width / 2) : img->width);
-    int s2 = img->strides[2] > 0 ? img->strides[2] : (img->width / 2);
+    int s2 = img->strides[2] > 0 ? (int)img->strides[2]
+           : (img->fmt == CS_PIX_YUV420P ? (img->width / 2) : img->width);
 
     if (img->fmt == CS_PIX_NV21) {
         *out_y = img->planes[0][py * s0 + px];
@@ -316,12 +317,12 @@ static void sample_ycbcr(const cs_raw_image_t *img, int x, int y,
         b = p[0]; g = p[1]; r = p[2];
     } else if (img->fmt == CS_PIX_RGB888_PLANAR) {
         r = img->planes[0][py * s0 + px];
-        g = img->planes[1][py * (img->strides[1] > 0 ? img->strides[1] : img->width) + px];
-        b = img->planes[2][py * (img->strides[2] > 0 ? img->strides[2] : img->width) + px];
+        g = img->planes[1][py * s1 + px];
+        b = img->planes[2][py * s2 + px];
     } else {
         b = img->planes[0][py * s0 + px];
-        g = img->planes[1][py * (img->strides[1] > 0 ? img->strides[1] : img->width) + px];
-        r = img->planes[2][py * (img->strides[2] > 0 ? img->strides[2] : img->width) + px];
+        g = img->planes[1][py * s1 + px];
+        r = img->planes[2][py * s2 + px];
     }
 
     *out_y  = clamp_u8_int((( 77 * r + 150 * g +  29 * b + 128) >> 8));
