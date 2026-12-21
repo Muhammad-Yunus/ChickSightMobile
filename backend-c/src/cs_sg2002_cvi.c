@@ -39,6 +39,8 @@ struct cs_sg2002_ctx {
     bool first_infer_logged;
     uint64_t map_err_count;
     uint64_t infer_err_count;
+    cs_sg2002_cam_t *cam;
+    bool cam_tried;
 
     CVI_S32 (*vpss_get_chn_frame)(VPSS_GRP, VPSS_CHN, VIDEO_FRAME_INFO_S *, CVI_S32);
     CVI_S32 (*vpss_release_chn_frame)(VPSS_GRP, VPSS_CHN, const VIDEO_FRAME_INFO_S *);
@@ -410,6 +412,10 @@ cs_sg2002_ctx_t *cs_sg2002_init(const cs_config_t *cfg,
 
 void cs_sg2002_destroy(cs_sg2002_ctx_t *ctx) {
     if (!ctx) return;
+    if (ctx->cam) {
+        cs_sg2002_cam_stop(ctx->cam);
+        ctx->cam = NULL;
+    }
     cs_sg2002_close_model(ctx);
 #if defined(CHICKSIGHT_HAS_TDL) && CHICKSIGHT_HAS_TDL
     if (ctx->tdl_enc_handle && ctx->tdl_destroy_handle) {
@@ -429,6 +435,14 @@ void cs_sg2002_destroy(cs_sg2002_ctx_t *ctx) {
     }
 #endif
     free(ctx);
+}
+
+bool cs_sg2002_ensure_camera(cs_sg2002_ctx_t *ctx) {
+    if (!ctx) return false;
+    if (ctx->cam) return true;
+    ctx->cam_tried = true;
+    ctx->cam = cs_sg2002_cam_start(&ctx->cfg, ctx->preload_sos, ctx->preload_count);
+    return ctx->cam != NULL;
 }
 
 void cs_sg2002_get_caps(const cs_sg2002_ctx_t *ctx,

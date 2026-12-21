@@ -1,0 +1,448 @@
+# ChickSight Mobile + Pure-C reCamera (SG2002) GitLab CI/CD Pipeline
+#
+# Optional GitLab CI/CD Variables (Settings -> CI/CD -> Variables):
+#   GEMINI_API_KEY            - Optional API key written into .env for Secrets Gradle Plugin
+#   RELEASE_KEYSTORE_BASE64   - Base64-encoded release keystore (.jks); falls back to KEYSTORE_BASE64
+#   STORE_PASSWORD            - Release keystore password (mask + protect)
+#   KEY_PASSWORD              - Release key password (mask + protect)
+#   BUILD_RELEASE             - Set to "false" to skip signed release APK/AAB build (default: "true")
+#   CVIRUNTIME_REF            - Branch/tag/SHA for sophgo/cviruntime headers (default: "master")
+#   TDL_SDK_REF               - Branch/tag/SHA for sophgo/tdl_sdk headers (default: "master")
+#   CVI_MPI_REF               - Branch/tag/SHA for sophgo/cvi_mpi headers (default: "sg200x-dev")
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
+      when: never
+    - if: '$CI_COMMIT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "schedule"'
+
+stages:
+  - test
+  - build
+
+variables:
+  # Android build configuration
+  ANDROID_CMDLINE_TOOLS_URL: "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+  ANDROID_HOME: "$CI_PROJECT_DIR/.android-sdk"
+  ANDROID_SDK_ROOT: "$CI_PROJECT_DIR/.android-sdk"
+  GRADLE_USER_HOME: "$CI_PROJECT_DIR/.gradle-cache"
+  BUILD_RELEASE: "true"
+
+  # Pure-C reCamera (SG2002) dependency refs
+  CVIRUNTIME_REF: "master"
+  TDL_SDK_REF: "master"
+  CVI_MPI_REF: "sg200x-dev"
+
+# ------------------------------------------------------------------------------
+# Shared Templates & Rules
+# ------------------------------------------------------------------------------
+
+.android_rules:
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^backend-c-v/'
+      when: never
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "schedule"'
+    - changes:
+        - "app/**/*"
+        - "gradle/**/*"
+        - "build.gradle.kts"
+        - "settings.gradle.kts"
+        - "gradle.properties"
+        - "gradlew"
+        - ".env.example"
+        - "debug.keystore.base64"
+        - ".gitlab-ci.yml"
+
+.backend_c_rules:
+  rules:
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "schedule"'
+    - changes:
+        - "backend-c/**/*"
+        - ".gitlab-ci.yml"
+
+.android_base:
+  image: eclipse-temurin:21-jdk
+  interruptible: true
+  cache:
+    - key:
+        files:
+          - gradle/libs.versions.toml
+          - gradle/wrapper/gradle-wrapper.properties
+      paths:
+        - .gradle-cache/caches/
+        - .gradle-cache/wrapper/
+    - key: "android-sdk-36-11076708"
+      paths:
+        - .android-sdk/
+  before_script:
+    - |
+      set -euo pipefail
+      if ! command -v unzip >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1 || ! command -v openssl >/dev/null 2>&1; then
+        apt-get update
+        apt-get install -y --no-install-recommends unzip curl ca-certificates openssl
+      fi
+
+      mkdir -p "$ANDROID_HOME"
+      SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+      if [ ! -x "$SDKMANAGER" ]; then
+        mkdir -p "$ANDROID_HOME/cmdline-tools"
+        TMP_ZIP=$(mktemp /tmp/cmdline-tools-XXXXXX.zip)
+        curl -fsSL "$ANDROID_CMDLINE_TOOLS_URL" -o "$TMP_ZIP"
+        rm -rf "$ANDROID_HOME/cmdline-tools/latest" "$ANDROID_HOME/cmdline-tools/cmdline-tools"
+        unzip -q "$TMP_ZIP" -d "$ANDROID_HOME/cmdline-tools"
+        mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+        rm -f "$TMP_ZIP"
+      fi
+
+      export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+      yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+
+      if [ ! -d "$ANDROID_HOME/platform-tools" ] || [ ! -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
+        "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platform-tools" "build-tools;36.0.0"
+      fi
+      if [ ! -d "$ANDROID_HOME/platforms/android-36.1" ] && [ ! -d "$ANDROID_HOME/platforms/android-36" ]; then
+        "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-36.1" \
+          || "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-36"
+      fi
+
+      if [ -f "debug.keystore.base64" ]; then
+        tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+      elif [ ! -f "debug.keystore" ]; then
+        keytool -genkeypair -v \
+          -keystore debug.keystore \
+          -storepass android \
+          -alias androiddebugkey \
+          -keypass android \
+          -keyalg RSA \
+          -keysize 2048 \
+          -validity 10000 \
+          -dname "CN=Android Debug,O=Android,C=US"
+      fi
+
+      : > .env
+      if [ -n "${GEMINI_API_KEY:-}" ]; then
+        printf 'GEMINI_API_KEY=%s\n' "$GEMINI_API_KEY" >> .env
+      fi
+
+      chmod +x gradlew
+
+# ------------------------------------------------------------------------------
+# Stage: test
+# ------------------------------------------------------------------------------
+
+android_unit_test:
+  stage: test
+  extends:
+    - .android_base
+    - .android_rules
+  script:
+    - ./gradlew :app:testDebugUnitTest --no-daemon
+  artifacts:
+    when: always
+    reports:
+      junit: app/build/test-results/testDebugUnitTest/TEST-*.xml
+    paths:
+      - app/build/reports/tests/testDebugUnitTest/
+    expire_in: 14 days
+
+backend_c_test:
+  stage: test
+  image: ubuntu:24.04
+  interruptible: true
+  extends: .backend_c_rules
+  cache: []
+  before_script:
+    - |
+      set -euo pipefail
+      apt-get update
+      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        gcc make python3 libcurl4-openssl-dev ca-certificates
+  script:
+    - make -C backend-c clean test
+    - |
+      set -euo pipefail
+      SRCS="backend-c/src/cs_common.c backend-c/src/cs_crypto.c backend-c/src/cs_tracker.c backend-c/src/cs_yolo_post.c backend-c/src/cs_store.c backend-c/src/cs_store_detect.c backend-c/src/cs_ws_hub.c backend-c/src/cs_pipeline.c backend-c/src/cs_jpeg_sw.c backend-c/src/cs_http_handlers.c backend-c/src/cs_http_server.c backend-c/third_party/cjson/cJSON.c"
+      ASAN_FLAGS="-std=c11 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -fno-omit-frame-pointer -D_POSIX_C_SOURCE=200809L -DCHICKSIGHT_SG2002_TDL=0 -DCHICKSIGHT_USE_LIBCURL=1 -Ibackend-c/include -Ibackend-c/third_party/cjson"
+      gcc $ASAN_FLAGS $SRCS backend-c/tests/test_unit.c -o /tmp/cs_unit_asan -lm -lpthread -lcurl
+      gcc $ASAN_FLAGS $SRCS backend-c/src/main.c -o /tmp/cs_bin_asan -lm -lpthread -lcurl
+      /tmp/cs_unit_asan
+      python3 backend-c/tests/test_e2e_contract.py /tmp/cs_bin_asan
+
+      TSAN_FLAGS="-std=c11 -O1 -g -Wall -Wextra -pthread -fsanitize=thread -D_POSIX_C_SOURCE=200809L -DCHICKSIGHT_SG2002_TDL=0 -DCHICKSIGHT_USE_LIBCURL=1 -Ibackend-c/include -Ibackend-c/third_party/cjson"
+      gcc $TSAN_FLAGS $SRCS backend-c/tests/test_unit.c -o /tmp/cs_unit_tsan -lm -lpthread -lcurl
+      gcc $TSAN_FLAGS $SRCS backend-c/src/main.c -o /tmp/cs_bin_tsan -lm -lpthread -lcurl
+      /tmp/cs_unit_tsan
+      python3 backend-c/tests/test_e2e_contract.py /tmp/cs_bin_tsan
+    - |
+      set -euo pipefail
+      test -s backend-c/deploy/recamera/init.d/S92chicksight
+      sh -n backend-c/deploy/recamera/init.d/S92chicksight
+      sh -n backend-c/deploy/recamera/install.sh
+      sh -n backend-c/deploy/recamera/uninstall.sh
+      if grep -q '/mnt/data/' \
+        backend-c/deploy/recamera/install.sh \
+        backend-c/deploy/recamera/chicksight.conf \
+        backend-c/deploy/recamera/init.d/S92chicksight \
+        backend-c/deploy/recamera/uninstall.sh; then
+        echo "ERROR: Legacy /mnt/data/ path found in deployment config/scripts" >&2
+        exit 1
+      fi
+
+# ------------------------------------------------------------------------------
+# Stage: build
+# ------------------------------------------------------------------------------
+
+android_build_debug:
+  stage: build
+  extends:
+    - .android_base
+    - .android_rules
+  needs:
+    - job: android_unit_test
+      artifacts: false
+  script:
+    - ./gradlew :app:assembleDebug --no-daemon
+    - |
+      set -euo pipefail
+      BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
+      APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+      if [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
+        "$BUILD_TOOLS_DIR/apksigner" sign \
+          --ks debug.keystore \
+          --ks-key-alias androiddebugkey \
+          --ks-pass pass:android \
+          --key-pass pass:android \
+          --v1-signing-enabled true \
+          --v2-signing-enabled true \
+          --v3-signing-enabled true \
+          "$APK_PATH"
+        "$BUILD_TOOLS_DIR/apksigner" verify -v --print-certs "$APK_PATH"
+      fi
+      if [ -x "$BUILD_TOOLS_DIR/zipalign" ]; then
+        "$BUILD_TOOLS_DIR/zipalign" -c -p 4 "$APK_PATH"
+      fi
+  artifacts:
+    name: "chicksight-mobile-debug-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - app/build/outputs/apk/debug/app-debug.apk
+    expire_in: 14 days
+
+android_build_release:
+  stage: build
+  extends: .android_base
+  needs:
+    - job: android_unit_test
+      artifacts: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      when: never
+    - if: '$BUILD_RELEASE != "true"'
+      when: never
+    - if: '$CI_COMMIT_TAG =~ /^backend-c-v/'
+      when: never
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "schedule"'
+  script:
+    - |
+      set -euo pipefail
+      KEYSTORE_B64="${RELEASE_KEYSTORE_BASE64:-${KEYSTORE_BASE64:-}}"
+      if [ -n "$KEYSTORE_B64" ] && [ -n "${STORE_PASSWORD:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
+        printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$CI_PROJECT_DIR/my-upload-key.jks"
+        export STORE_PASSWORD KEY_PASSWORD
+      else
+        echo "WARNING: RELEASE_KEYSTORE_BASE64/STORE_PASSWORD/KEY_PASSWORD not set. Generating a temporary CI release keystore." >&2
+        TEMP_PASS=$(openssl rand -hex 16)
+        keytool -genkeypair -v \
+          -keystore "$CI_PROJECT_DIR/my-upload-key.jks" \
+          -storepass "$TEMP_PASS" \
+          -alias upload \
+          -keypass "$TEMP_PASS" \
+          -keyalg RSA \
+          -keysize 2048 \
+          -validity 10000 \
+          -dname "CN=ChickSight Mobile,O=ChickSight Mobile,C=ID"
+        export STORE_PASSWORD="$TEMP_PASS"
+        export KEY_PASSWORD="$TEMP_PASS"
+      fi
+
+      export KEYSTORE_PATH="$CI_PROJECT_DIR/my-upload-key.jks"
+      ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
+
+      BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
+      APK_PATH="app/build/outputs/apk/release/app-release.apk"
+      if [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
+        "$BUILD_TOOLS_DIR/apksigner" sign \
+          --ks "$KEYSTORE_PATH" \
+          --ks-key-alias upload \
+          --ks-pass "env:STORE_PASSWORD" \
+          --key-pass "env:KEY_PASSWORD" \
+          --v1-signing-enabled true \
+          --v2-signing-enabled true \
+          --v3-signing-enabled true \
+          "$APK_PATH"
+        "$BUILD_TOOLS_DIR/apksigner" verify -v --print-certs "$APK_PATH"
+      fi
+      if [ -x "$BUILD_TOOLS_DIR/zipalign" ]; then
+        "$BUILD_TOOLS_DIR/zipalign" -c -p 4 "$APK_PATH"
+      fi
+      rm -f "$KEYSTORE_PATH"
+  artifacts:
+    name: "chicksight-mobile-release-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - app/build/outputs/apk/release/app-release.apk
+      - app/build/outputs/bundle/release/app-release.aab
+    expire_in: 30 days
+
+backend_c_recamera_bundle:
+  stage: build
+  image: ubuntu:24.04
+  interruptible: true
+  extends: .backend_c_rules
+  needs:
+    - job: backend_c_test
+      artifacts: false
+  cache:
+    key: "sg2002-musl-deps-${CVIRUNTIME_REF}-${TDL_SDK_REF}-${CVI_MPI_REF}-v3"
+    paths:
+      - .ci-deps/
+  before_script:
+    - |
+      set -euo pipefail
+      apt-get update
+      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        cmake ninja-build git zip unzip file binutils ca-certificates
+  script:
+    - |
+      set -euo pipefail
+      mkdir -p .ci-deps
+
+      if [ ! -x ".ci-deps/host-tools/gcc/riscv64-linux-musl-x86_64/bin/riscv64-unknown-linux-musl-gcc" ]; then
+        rm -rf .ci-deps/host-tools
+        git clone --depth=1 --filter=blob:none --sparse \
+          https://github.com/sophgo/host-tools.git .ci-deps/host-tools
+        git -C .ci-deps/host-tools sparse-checkout set gcc/riscv64-linux-musl-x86_64
+      fi
+
+      if [ ! -f ".ci-deps/cviruntime/include/cviruntime.h" ]; then
+        rm -rf .ci-deps/cviruntime
+        git clone --depth=1 --filter=blob:none --sparse \
+          --branch "$CVIRUNTIME_REF" \
+          https://github.com/sophgo/cviruntime.git .ci-deps/cviruntime
+        git -C .ci-deps/cviruntime sparse-checkout set include
+      fi
+
+      if [ ! -f ".ci-deps/cvi_mpi/include/cvi_vpss.h" ] || [ ! -d ".ci-deps/cvi_mpi/modules/isp/include" ]; then
+        rm -rf .ci-deps/cvi_mpi
+        git clone --depth=1 --filter=blob:none --sparse \
+          --branch "$CVI_MPI_REF" \
+          https://github.com/sophgo/cvi_mpi.git .ci-deps/cvi_mpi
+        git -C .ci-deps/cvi_mpi sparse-checkout set include modules/isp/include modules/bin/include
+      fi
+
+      if [ ! -f ".ci-deps/tdl_sdk/include/c_apis/tdl_sdk.h" ]; then
+        rm -rf .ci-deps/tdl_sdk
+        git clone --depth=1 --filter=blob:none --sparse \
+          --branch "$TDL_SDK_REF" \
+          https://github.com/sophgo/tdl_sdk.git .ci-deps/tdl_sdk || true
+        if [ -d ".ci-deps/tdl_sdk/.git" ]; then
+          git -C .ci-deps/tdl_sdk sparse-checkout set include || true
+        fi
+      fi
+
+      export PATH="$CI_PROJECT_DIR/.ci-deps/host-tools/gcc/riscv64-linux-musl-x86_64/bin:$PATH"
+      riscv64-unknown-linux-musl-gcc -v
+
+      cmake -S backend-c -B build-recamera -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_TOOLCHAIN_FILE="$CI_PROJECT_DIR/backend-c/cmake/toolchain-sg2002-recamera-musl.cmake" \
+        -DCHICKSIGHT_SG2002_TDL=ON \
+        -DCHICKSIGHT_TDL_DLOPEN=ON \
+        -DCHICKSIGHT_USE_LIBCURL=OFF \
+        -DCHICKSIGHT_BUILD_TESTS=OFF \
+        -DCVIRUNTIME_ROOT="$CI_PROJECT_DIR/.ci-deps/cviruntime" \
+        -DCVI_MPI_ROOT="$CI_PROJECT_DIR/.ci-deps/cvi_mpi" \
+        -DTDL_SDK_ROOT="$CI_PROJECT_DIR/.ci-deps/tdl_sdk"
+      cmake --build build-recamera --target chicksight-backend
+      riscv64-unknown-linux-musl-strip --strip-unneeded build-recamera/chicksight-backend
+
+      BIN="build-recamera/chicksight-backend"
+      FILE_OUT=$(file "$BIN")
+      echo "$FILE_OUT"
+      echo "$FILE_OUT" | grep -q "ELF 64-bit LSB"
+      echo "$FILE_OUT" | grep -qi "RISC-V"
+      readelf -l "$BIN"
+      readelf -d "$BIN"
+
+      STAGE="dist/chicksight-backend-recamera-sg2002"
+      ZIP_NAME="chicksight-backend-recamera-sg2002-riscv64-musl.zip"
+      rm -rf dist
+      mkdir -p "${STAGE}/init.d"
+
+      cp build-recamera/chicksight-backend "${STAGE}/chicksight-backend"
+      cp backend-c/deploy/recamera/init.d/S92chicksight "${STAGE}/init.d/S92chicksight"
+      cp backend-c/deploy/recamera/chicksight.conf "${STAGE}/chicksight.conf"
+      cp backend-c/deploy/recamera/install.sh "${STAGE}/install.sh"
+      cp backend-c/deploy/recamera/uninstall.sh "${STAGE}/uninstall.sh"
+      cp backend-c/deploy/recamera/README_INSTALL.md "${STAGE}/README_INSTALL.md"
+
+      chmod 0755 \
+        "${STAGE}/chicksight-backend" \
+        "${STAGE}/init.d/S92chicksight" \
+        "${STAGE}/install.sh" \
+        "${STAGE}/uninstall.sh"
+      chmod 0644 \
+        "${STAGE}/chicksight.conf" \
+        "${STAGE}/README_INSTALL.md"
+
+      test -s "${STAGE}/chicksight-backend"
+      test -s "${STAGE}/init.d/S92chicksight"
+      test -x "${STAGE}/init.d/S92chicksight"
+      sh -n "${STAGE}/init.d/S92chicksight"
+      sh -n "${STAGE}/install.sh"
+      sh -n "${STAGE}/uninstall.sh"
+
+      {
+        echo "ChickSight Pure-C SG2002 reCamera Build"
+        echo "Commit: ${CI_COMMIT_SHA}"
+        echo "Ref: ${CI_COMMIT_REF_NAME}"
+        echo "Pipeline: ${CI_PIPELINE_URL}"
+        echo "Built-At: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        echo "Compiler: $(riscv64-unknown-linux-musl-gcc --version | head -n 1)"
+        echo "CVIRuntime-Ref: $(git -C .ci-deps/cviruntime rev-parse --short HEAD 2>/dev/null || echo unknown)"
+        echo "CVI-MPI-Ref: $(git -C .ci-deps/cvi_mpi rev-parse --short HEAD 2>/dev/null || echo unknown)"
+        echo "TDL-SDK-Ref: $(git -C .ci-deps/tdl_sdk rev-parse --short HEAD 2>/dev/null || echo optional-none)"
+        echo "Flags: CHICKSIGHT_SG2002_TDL=ON CHICKSIGHT_TDL_DLOPEN=ON CHICKSIGHT_USE_LIBCURL=OFF"
+      } > "${STAGE}/BUILD_INFO.txt"
+
+      (
+        cd "${STAGE}"
+        sha256sum \
+          chicksight-backend \
+          init.d/S92chicksight \
+          chicksight.conf \
+          install.sh \
+          uninstall.sh \
+          README_INSTALL.md \
+          BUILD_INFO.txt > SHA256SUMS.txt
+      )
+
+      (
+        cd "${STAGE}"
+        zip -r -9 "../${ZIP_NAME}" .
+      )
+
+      unzip -t "dist/${ZIP_NAME}"
+      unzip -l "dist/${ZIP_NAME}"
+  artifacts:
+    name: "chicksight-backend-recamera-sg2002-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - dist/chicksight-backend-recamera-sg2002-riscv64-musl.zip
+    expire_in: 30 days

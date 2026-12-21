@@ -95,6 +95,17 @@ start_svc() {
     if [ -n "${CHICKSIGHT_LOG_LEVEL:-}" ]; then
         export CHICKSIGHT_LOG_LEVEL
     fi
+    for _CAM_VAR in \
+        CHICKSIGHT_AUTO_INIT_CAM CHICKSIGHT_SENSOR CHICKSIGHT_SNS_I2C_BUS \
+        CHICKSIGHT_SNS_I2C_ADDR CHICKSIGHT_MIPI_LANES CHICKSIGHT_MIPI_PNSWAP \
+        CHICKSIGHT_SNS_MCLK CHICKSIGHT_SNS_W CHICKSIGHT_SNS_H CHICKSIGHT_SNS_FPS \
+        CHICKSIGHT_SNS_BAYER CHICKSIGHT_VPSS_OUT_W CHICKSIGHT_VPSS_OUT_H \
+        CHICKSIGHT_VPSS_FMT CHICKSIGHT_ISP_BIN; do
+        eval "_CAM_VAL=\${${_CAM_VAR}:-}"
+        if [ -n "$_CAM_VAL" ]; then
+            export "$_CAM_VAR"
+        fi
+    done
 
     set -- \
         --port "${CHICKSIGHT_PORT:-1880}" \

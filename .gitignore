@@ -20,3 +20,6 @@ debug.keystore
 backend-c/build/
 backend-c/build-*/
 backend-c/chicksight-db.json
+.ci-deps/
+/build-recamera/
+/dist/

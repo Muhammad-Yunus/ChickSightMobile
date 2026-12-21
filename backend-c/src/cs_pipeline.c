@@ -373,14 +373,32 @@ static void *vpss_capture_thread_fn(void *arg) {
 
     int enc_fail_streak = 0;
     uint64_t vpss_err_count = 0;
+    int cam_init_attempts = 0;
+    uint64_t next_cam_try_us = 0;
     while (__atomic_load_n(&p->running, __ATOMIC_ACQUIRE)) {
         cs_sg2002_frame_t hw_frame;
         int err_rc = 0;
         if (!cs_sg2002_grab_frame(p->hw_ctx, p->cfg.vpss_grp, p->cfg.vpss_chn, 1000, &hw_frame, &err_rc)) {
             vpss_err_count++;
+            bool vpss_unexist = ((unsigned)err_rc == 0xc0068005U);
+            if (vpss_unexist) {
+                uint64_t now_us = cs_monotonic_us();
+                if (now_us >= next_cam_try_us) {
+                    cam_init_attempts++;
+                    CS_LOGI("VPSS", "VPSS group not created (rc=0xc0068005); attempting camera self-init #%d",
+                            cam_init_attempts);
+                    if (cs_sg2002_ensure_camera(p->hw_ctx)) {
+                        next_cam_try_us = now_us + 5000000ULL;
+                    } else {
+                        uint64_t backoff_s = (cam_init_attempts < 3) ? 5ULL : 30ULL;
+                        next_cam_try_us = now_us + backoff_s * 1000000ULL;
+                    }
+                }
+            }
             if (vpss_err_count == 1 || (vpss_err_count % 300) == 0) {
-                CS_LOGW("VPSS", "Waiting for VPSS frame (grp=%d chn=%d rc=0x%x count=%llu)",
+                CS_LOGW("VPSS", "Waiting for VPSS frame (grp=%d chn=%d rc=0x%x%s count=%llu)",
                         p->cfg.vpss_grp, p->cfg.vpss_chn, (unsigned)err_rc,
+                        vpss_unexist ? " VPSS_UNEXIST" : "",
                         (unsigned long long)vpss_err_count);
             }
             cs_sleep_ms(50);

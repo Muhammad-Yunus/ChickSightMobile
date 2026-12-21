@@ -35,6 +35,11 @@ typedef struct {
 } cs_sg2002_frame_t;
 
 typedef struct cs_sg2002_ctx cs_sg2002_ctx_t;
+typedef struct cs_sg2002_cam cs_sg2002_cam_t;
+
+cs_sg2002_cam_t *cs_sg2002_cam_start(const cs_config_t *cfg,
+                                     void *const *preloaded_sos, int preloaded_count);
+void cs_sg2002_cam_stop(cs_sg2002_cam_t *cam);
 
 cs_sg2002_ctx_t *cs_sg2002_init(const cs_config_t *cfg,
                                 const char labels[][33], int labels_count,
@@ -42,6 +47,7 @@ cs_sg2002_ctx_t *cs_sg2002_init(const cs_config_t *cfg,
 void cs_sg2002_destroy(cs_sg2002_ctx_t *ctx);
 void cs_sg2002_get_caps(const cs_sg2002_ctx_t *ctx,
                         bool *vpss_ready, bool *cvi_ready, bool *tdl_ready);
+bool cs_sg2002_ensure_camera(cs_sg2002_ctx_t *ctx);
 
 bool cs_sg2002_open_model(cs_sg2002_ctx_t *ctx);
 void cs_sg2002_close_model(cs_sg2002_ctx_t *ctx);

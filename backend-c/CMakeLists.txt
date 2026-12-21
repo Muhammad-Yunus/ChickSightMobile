@@ -32,7 +32,7 @@ set(CORE_SOURCES
 )
 
 if(CHICKSIGHT_SG2002_TDL)
-    list(APPEND CORE_SOURCES src/cs_sg2002_cvi.c)
+    list(APPEND CORE_SOURCES src/cs_sg2002_cvi.c src/cs_sg2002_cam.c)
 endif()
 
 add_library(chicksight_core OBJECT ${CORE_SOURCES})
@@ -79,6 +79,39 @@ if(CHICKSIGHT_SG2002_TDL)
         ${CVI_MPI_ROOT}/include
         ${CVI_MPI_ROOT}/include/linux
     )
+    set(CS_ISP_INC_DIR "")
+    foreach(cand
+        "${CVI_MPI_ROOT}/include"
+        "${CVI_MPI_ROOT}/include/isp/cv181x"
+        "${CVI_MPI_ROOT}/modules/isp/include/cv181x"
+        "${CVI_MPI_ROOT}/modules/isp/include/cv180x"
+    )
+        if(EXISTS "${cand}/cvi_isp.h" AND EXISTS "${cand}/cvi_sns_ctrl.h")
+            set(CS_ISP_INC_DIR "${cand}")
+            target_include_directories(chicksight_core PUBLIC "${cand}")
+            break()
+        endif()
+    endforeach()
+    if(CS_ISP_INC_DIR AND EXISTS "${CVI_MPI_ROOT}/include/cvi_vi.h")
+        message(STATUS "SG2002 VI/ISP headers found at ${CS_ISP_INC_DIR} -> CHICKSIGHT_HAS_VI_ISP=1")
+        target_compile_definitions(chicksight_core PUBLIC CHICKSIGHT_HAS_VI_ISP=1)
+    else()
+        message(WARNING "SG2002 VI/ISP headers not found under ${CVI_MPI_ROOT} -> CHICKSIGHT_HAS_VI_ISP=0")
+        target_compile_definitions(chicksight_core PUBLIC CHICKSIGHT_HAS_VI_ISP=0)
+    endif()
+    set(CS_BIN_INC_DIR "")
+    foreach(bcand "${CVI_MPI_ROOT}/include" "${CVI_MPI_ROOT}/modules/bin/include")
+        if(EXISTS "${bcand}/cvi_bin.h")
+            set(CS_BIN_INC_DIR "${bcand}")
+            target_include_directories(chicksight_core PUBLIC "${bcand}")
+            break()
+        endif()
+    endforeach()
+    if(CS_BIN_INC_DIR)
+        target_compile_definitions(chicksight_core PUBLIC CHICKSIGHT_HAS_CVI_BIN=1)
+    else()
+        target_compile_definitions(chicksight_core PUBLIC CHICKSIGHT_HAS_CVI_BIN=0)
+    endif()
 else()
     target_compile_definitions(chicksight_core PUBLIC
         CHICKSIGHT_SG2002_TDL=0 CHICKSIGHT_TDL_DLOPEN=0
