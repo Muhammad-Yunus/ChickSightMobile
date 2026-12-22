@@ -15,7 +15,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#define FRAME_QUEUE_CAP 4
+#define FRAME_QUEUE_CAP 1
 #define MAX_SIM_CHICKS 32
 #define MAX_IOU_TRACKS 64
 
@@ -373,6 +373,7 @@ static void *vpss_capture_thread_fn(void *arg) {
 
     int enc_fail_streak = 0;
     uint64_t vpss_err_count = 0;
+    int last_err_rc = 0;
     int cam_init_attempts = 0;
     uint64_t next_cam_try_us = 0;
     while (__atomic_load_n(&p->running, __ATOMIC_ACQUIRE)) {
@@ -389,21 +390,30 @@ static void *vpss_capture_thread_fn(void *arg) {
                             cam_init_attempts);
                     if (cs_sg2002_ensure_camera(p->hw_ctx)) {
                         next_cam_try_us = now_us + 5000000ULL;
+                        last_err_rc = 0;
+                        cs_sleep_ms(50);
+                        continue;
                     } else {
                         uint64_t backoff_s = (cam_init_attempts < 3) ? 5ULL : 30ULL;
                         next_cam_try_us = now_us + backoff_s * 1000000ULL;
                     }
                 }
             }
-            if (vpss_err_count == 1 || (vpss_err_count % 300) == 0) {
+            if (vpss_err_count == 1 || err_rc != last_err_rc || (vpss_err_count % 30) == 0) {
+                bool stale_vpss = ((unsigned)err_rc == 0xc006800eU && cam_init_attempts == 0);
                 CS_LOGW("VPSS", "Waiting for VPSS frame (grp=%d chn=%d rc=0x%x%s count=%llu)",
                         p->cfg.vpss_grp, p->cfg.vpss_chn, (unsigned)err_rc,
-                        vpss_unexist ? " VPSS_UNEXIST" : "",
+                        vpss_unexist ? " VPSS_UNEXIST" : (stale_vpss ? " STALE_VPSS_REBOOT_HINT" : ""),
                         (unsigned long long)vpss_err_count);
+                if (stale_vpss && vpss_err_count == 1) {
+                    CS_LOGW("VPSS", "Stale VPSS group detected without self-init; reboot reCamera if no external camera app owns VPSS");
+                }
+                last_err_rc = err_rc;
             }
             cs_sleep_ms(50);
             continue;
         }
+        last_err_rc = 0;
         if (vpss_err_count > 0 || frame_seq == 0) {
             CS_LOGI("VPSS", "Receiving VPSS frames (grp=%d chn=%d %dx%d after_wait=%llu)",
                     p->cfg.vpss_grp, p->cfg.vpss_chn, hw_frame.width, hw_frame.height,
@@ -420,8 +430,10 @@ static void *vpss_capture_thread_fn(void *arg) {
         qf.height = hw_frame.height;
         qf.hw_frame = hw_frame;
 
+        bool has_preview_client = (cs_ws_hub_client_count(p->ws_hub, 0) > 0) ||
+                                  (cs_ws_hub_client_count(p->ws_hub, 1) > 0);
         bool try_enc = p->cfg.enable_jpeg_preview && p->cfg.venc_chn >= 0 &&
-                       cs_ws_hub_client_count(p->ws_hub, 1) > 0 &&
+                       has_preview_client &&
                        (enc_fail_streak < 5 || (frame_seq % 30) == 0);
         if (try_enc) {
             if (cs_sg2002_encode_jpeg_b64(p->hw_ctx, &qf.hw_frame,
@@ -561,15 +573,30 @@ static void *tpu_inference_thread_fn(void *arg) {
         base_frame.inference_ms = floor(infer_ms * 10.0 + 0.5) / 10.0;
         base_frame.fps = floor(fps * 10.0 + 0.5) / 10.0;
 
+        char *live_img_uri = NULL;
+        if (slot.jpeg_b64 && slot.jpeg_b64[0] && cs_ws_hub_client_count(p->ws_hub, 0) > 0) {
+            if (strncmp(slot.jpeg_b64, "data:image/", 11) == 0) {
+                live_img_uri = strdup(slot.jpeg_b64);
+            } else {
+                size_t uri_len = strlen(slot.jpeg_b64) + 32;
+                live_img_uri = (char *)malloc(uri_len);
+                if (live_img_uri) {
+                    snprintf(live_img_uri, uri_len, "data:image/jpeg;base64,%s", slot.jpeg_b64);
+                }
+            }
+        }
         for (int u = 0; u < n_targets; u++) {
             cs_parsed_frame_t per_user;
             filter_frame_by_conf(&base_frame, targets[u].confidence_threshold, &per_user);
+            per_user.image_base64 = live_img_uri;
+            per_user.missing_image = (live_img_uri == NULL);
             cs_counting_line_t line = cs_config_to_counting_line(
                 targets[u].line_position, targets[u].line_direction);
             cs_finalize_native_boxes(&per_user, &line);
             cs_store_publish_tpu_frame(p->store, p->ws_hub, targets[u].user_id,
                                        &per_user, "sg2002_tdl");
         }
+        free(live_img_uri);
 
         cs_parsed_frame_t cam_frame;
         double cam_conf = n_targets > 0 ? targets[0].confidence_threshold : 0.45;

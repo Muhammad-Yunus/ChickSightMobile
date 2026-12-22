@@ -310,7 +310,7 @@ backend_c_recamera_bundle:
     - job: backend_c_test
       artifacts: false
   cache:
-    key: "sg2002-musl-deps-${CVIRUNTIME_REF}-${TDL_SDK_REF}-${CVI_MPI_REF}-v3"
+    key: "sg2002-musl-deps-${CVIRUNTIME_REF}-${TDL_SDK_REF}-${CVI_MPI_REF}-v4"
     paths:
       - .ci-deps/
   before_script:
@@ -318,7 +318,7 @@ backend_c_recamera_bundle:
       set -euo pipefail
       apt-get update
       DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        cmake ninja-build git zip unzip file binutils ca-certificates
+        cmake ninja-build git python3 zip unzip file binutils ca-certificates
   script:
     - |
       set -euo pipefail
@@ -339,13 +339,61 @@ backend_c_recamera_bundle:
         git -C .ci-deps/cviruntime sparse-checkout set include
       fi
 
-      if [ ! -f ".ci-deps/cvi_mpi/include/cvi_vpss.h" ] || [ ! -d ".ci-deps/cvi_mpi/modules/isp/include" ]; then
-        rm -rf .ci-deps/cvi_mpi
-        git clone --depth=1 --filter=blob:none --sparse \
-          --branch "$CVI_MPI_REF" \
-          https://github.com/sophgo/cvi_mpi.git .ci-deps/cvi_mpi
-        git -C .ci-deps/cvi_mpi sparse-checkout set include modules/isp/include modules/bin/include
+      MPI_DIR=".ci-deps/cvi_mpi"
+      REQ_HEADERS="cvi_vpss.h cvi_vi.h cvi_isp.h cvi_sns_ctrl.h cvi_ae.h cvi_awb.h cvi_comm_isp.h"
+      MISSING=0
+      if [ ! -d "${MPI_DIR}/.git" ]; then
+        MISSING=1
+      else
+        for h in ${REQ_HEADERS}; do
+          if [ -z "$(find "${MPI_DIR}" -type f -name "${h}" 2>/dev/null | sed -n '1p')" ]; then
+            MISSING=1
+            break
+          fi
+        done
       fi
+      if [ "${MISSING}" -eq 1 ]; then
+        if [ ! -d "${MPI_DIR}/.git" ]; then
+          rm -rf "${MPI_DIR}"
+          git clone --depth=1 --filter=blob:none --sparse \
+            --branch "$CVI_MPI_REF" \
+            https://github.com/sophgo/cvi_mpi.git "${MPI_DIR}"
+        fi
+        SPARSE_DIRS="$(
+          git -C "${MPI_DIR}" ls-tree -r --name-only HEAD | python3 -c '
+      import sys, os
+      targets = {
+          "cvi_vpss.h", "cvi_vi.h", "cvi_isp.h", "cvi_sns_ctrl.h",
+          "cvi_ae.h", "cvi_awb.h", "cvi_comm_isp.h", "cvi_comm_vi.h",
+          "cvi_comm_vpss.h", "cvi_comm_sns.h", "cvi_comm_3a.h", "cvi_bin.h",
+          "cvi_sys.h", "cvi_vb.h"
+      }
+      dirs = {"include"}
+      for raw in sys.stdin:
+          p = raw.strip()
+          if not p:
+              continue
+          name = os.path.basename(p)
+          d = os.path.dirname(p)
+          if any(skip in d for skip in ("cv180x", "cv182x", "cv183x", "mars", "athena")):
+              continue
+          if name in targets and d:
+              dirs.add(d)
+          elif p.startswith(("modules/isp/include/", "modules/bin/include/", "include/isp/")):
+              dirs.add(d)
+      for d in sorted(dirs):
+          print(d)
+      '
+        )"
+        echo "Sparse-checking cvi_mpi dirs:"
+        printf '%s\n' "${SPARSE_DIRS}" | sed 's/^/  /'
+        git -C "${MPI_DIR}" sparse-checkout set --cone ${SPARSE_DIRS} || \
+          git -C "${MPI_DIR}" sparse-checkout set include modules/isp/include modules/bin/include
+      fi
+      for h in ${REQ_HEADERS} cvi_bin.h; do
+        FOUND="$(find "${MPI_DIR}" -type f -name "${h}" 2>/dev/null | sed -n '1p' || true)"
+        echo "  ${h}: ${FOUND:-MISSING}"
+      done
 
       if [ ! -f ".ci-deps/tdl_sdk/include/c_apis/tdl_sdk.h" ]; then
         rm -rf .ci-deps/tdl_sdk
@@ -365,6 +413,7 @@ backend_c_recamera_bundle:
         -DCMAKE_TOOLCHAIN_FILE="$CI_PROJECT_DIR/backend-c/cmake/toolchain-sg2002-recamera-musl.cmake" \
         -DCHICKSIGHT_SG2002_TDL=ON \
         -DCHICKSIGHT_TDL_DLOPEN=ON \
+        -DCHICKSIGHT_REQUIRE_VI_ISP=ON \
         -DCHICKSIGHT_USE_LIBCURL=OFF \
         -DCHICKSIGHT_BUILD_TESTS=OFF \
         -DCVIRUNTIME_ROOT="$CI_PROJECT_DIR/.ci-deps/cviruntime" \

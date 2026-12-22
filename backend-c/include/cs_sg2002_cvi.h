@@ -30,6 +30,7 @@ extern "C" {
 typedef struct {
     VIDEO_FRAME_INFO_S vframe;
     bool has_vframe;
+    bool from_vi;
     int width;
     int height;
 } cs_sg2002_frame_t;
@@ -40,6 +41,9 @@ typedef struct cs_sg2002_cam cs_sg2002_cam_t;
 cs_sg2002_cam_t *cs_sg2002_cam_start(const cs_config_t *cfg,
                                      void *const *preloaded_sos, int preloaded_count);
 void cs_sg2002_cam_stop(cs_sg2002_cam_t *cam);
+bool cs_sg2002_cam_is_direct_vi(const cs_sg2002_cam_t *cam);
+CVI_S32 cs_sg2002_cam_get_frame(cs_sg2002_cam_t *cam, VIDEO_FRAME_INFO_S *vf, CVI_S32 timeout_ms);
+CVI_S32 cs_sg2002_cam_release_frame(cs_sg2002_cam_t *cam, const VIDEO_FRAME_INFO_S *vf);
 
 cs_sg2002_ctx_t *cs_sg2002_init(const cs_config_t *cfg,
                                 const char labels[][33], int labels_count,

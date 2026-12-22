@@ -581,8 +581,27 @@ bool cs_sg2002_grab_frame(cs_sg2002_ctx_t *ctx, int vpss_grp, int vpss_chn,
                           int timeout_ms, cs_sg2002_frame_t *out_frame,
                           int *out_err_rc) {
     if (out_err_rc) *out_err_rc = -1;
-    if (!ctx || !out_frame || !ctx->vpss_ready) return false;
+    if (!ctx || !out_frame) return false;
     memset(out_frame, 0, sizeof(*out_frame));
+
+    if (ctx->cam && cs_sg2002_cam_is_direct_vi(ctx->cam)) {
+        CVI_S32 ret = cs_sg2002_cam_get_frame(ctx->cam, &out_frame->vframe, (CVI_S32)timeout_ms);
+        if (out_err_rc) *out_err_rc = (int)ret;
+        if (ret != 0 || out_frame->vframe.stVFrame.u32Width == 0 ||
+            out_frame->vframe.stVFrame.u32Height == 0) {
+            if (ret == 0) {
+                (void)cs_sg2002_cam_release_frame(ctx->cam, &out_frame->vframe);
+            }
+            return false;
+        }
+        out_frame->has_vframe = true;
+        out_frame->from_vi = true;
+        out_frame->width = (int)out_frame->vframe.stVFrame.u32Width;
+        out_frame->height = (int)out_frame->vframe.stVFrame.u32Height;
+        return true;
+    }
+
+    if (!ctx->vpss_ready) return false;
 
     CVI_S32 ret = ctx->vpss_get_chn_frame((VPSS_GRP)vpss_grp, (VPSS_CHN)vpss_chn,
                                           &out_frame->vframe, (CVI_S32)timeout_ms);
@@ -595,6 +614,7 @@ bool cs_sg2002_grab_frame(cs_sg2002_ctx_t *ctx, int vpss_grp, int vpss_chn,
         return false;
     }
     out_frame->has_vframe = true;
+    out_frame->from_vi = false;
     out_frame->width = (int)out_frame->vframe.stVFrame.u32Width;
     out_frame->height = (int)out_frame->vframe.stVFrame.u32Height;
     return true;
@@ -603,15 +623,79 @@ bool cs_sg2002_grab_frame(cs_sg2002_ctx_t *ctx, int vpss_grp, int vpss_chn,
 void cs_sg2002_release_frame(cs_sg2002_ctx_t *ctx, int vpss_grp, int vpss_chn,
                              cs_sg2002_frame_t *frame) {
     if (!ctx || !frame) return;
-    if (frame->has_vframe && ctx->vpss_release_chn_frame) {
-        ctx->vpss_release_chn_frame((VPSS_GRP)vpss_grp, (VPSS_CHN)vpss_chn, &frame->vframe);
+    if (frame->has_vframe) {
+        if (frame->from_vi) {
+            if (ctx->cam) {
+                (void)cs_sg2002_cam_release_frame(ctx->cam, &frame->vframe);
+            }
+        } else if (ctx->vpss_release_chn_frame) {
+            ctx->vpss_release_chn_frame((VPSS_GRP)vpss_grp, (VPSS_CHN)vpss_chn, &frame->vframe);
+        }
         frame->has_vframe = false;
+        frame->from_vi = false;
     }
 }
 
 static bool map_vframe_planes(cs_sg2002_ctx_t *ctx, const VIDEO_FRAME_S *vf,
                               cs_raw_image_t *out_img,
                               void **mapped_ptrs, CVI_U32 *mapped_lens, int *mapped_cnt);
+
+static bool downscale_nv21_for_preview(const cs_raw_image_t *src, int max_w,
+                                       cs_raw_image_t *dst, uint8_t **out_buf) {
+    if (out_buf) *out_buf = NULL;
+    if (!src || !dst || !out_buf || src->width <= max_w) return false;
+    if (src->fmt != CS_PIX_NV21 && src->fmt != CS_PIX_NV12) return false;
+    if (!src->planes[0] || !src->planes[1]) return false;
+
+    int step = (src->width + max_w - 1) / max_w;
+    if (step < 2) step = 2;
+    int ow = (src->width / step) & ~1;
+    int oh = (src->height / step) & ~1;
+    if (ow < 16 || oh < 16) return false;
+
+    size_t y_bytes = (size_t)ow * (size_t)oh;
+    size_t uv_bytes = (size_t)ow * (size_t)(oh / 2);
+    uint8_t *buf = (uint8_t *)malloc(y_bytes + uv_bytes);
+    if (!buf) return false;
+
+    int s0 = src->strides[0] > 0 ? (int)src->strides[0] : src->width;
+    int s1 = src->strides[1] > 0 ? (int)src->strides[1] : src->width;
+    uint8_t *dy = buf;
+    uint8_t *duv = buf + y_bytes;
+
+    for (int y = 0; y < oh; y++) {
+        const uint8_t *sy_row = src->planes[0] + (size_t)(y * step) * (size_t)s0;
+        uint8_t *dy_row = dy + (size_t)y * (size_t)ow;
+        for (int x = 0; x < ow; x++) {
+            dy_row[x] = sy_row[x * step];
+        }
+    }
+    int half_oh = oh / 2;
+    int half_ow = ow / 2;
+    for (int r = 0; r < half_oh; r++) {
+        int sr = r * step;
+        if (sr >= src->height / 2) sr = src->height / 2 - 1;
+        const uint8_t *suv_row = src->planes[1] + (size_t)sr * (size_t)s1;
+        uint8_t *duv_row = duv + (size_t)r * (size_t)ow;
+        for (int c = 0; c < half_ow; c++) {
+            int sc = (c * 2 * step) & ~1;
+            if (sc + 1 >= src->width) sc = (src->width - 2) & ~1;
+            duv_row[c * 2] = suv_row[sc];
+            duv_row[c * 2 + 1] = suv_row[sc + 1];
+        }
+    }
+
+    memset(dst, 0, sizeof(*dst));
+    dst->fmt = src->fmt;
+    dst->width = ow;
+    dst->height = oh;
+    dst->planes[0] = dy;
+    dst->planes[1] = duv;
+    dst->strides[0] = (uint32_t)ow;
+    dst->strides[1] = (uint32_t)ow;
+    *out_buf = buf;
+    return true;
+}
 
 bool cs_sg2002_encode_jpeg_b64(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
                                int vpss_grp, int jpeg_vpss_chn, int vpss_chn,
@@ -622,7 +706,7 @@ bool cs_sg2002_encode_jpeg_b64(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
     VIDEO_FRAME_INFO_S jframe;
     bool grabbed_extra = false;
     const VIDEO_FRAME_INFO_S *src_vf = &frame->vframe;
-    if (jpeg_vpss_chn >= 0 && jpeg_vpss_chn != vpss_chn && ctx->vpss_ready) {
+    if (!frame->from_vi && jpeg_vpss_chn >= 0 && jpeg_vpss_chn != vpss_chn && ctx->vpss_ready) {
         memset(&jframe, 0, sizeof(jframe));
         if (ctx->vpss_get_chn_frame((VPSS_GRP)vpss_grp, (VPSS_CHN)jpeg_vpss_chn, &jframe, 200) != 0) {
             return false;
@@ -632,7 +716,7 @@ bool cs_sg2002_encode_jpeg_b64(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
     }
 
     bool ok = false;
-    if (venc_chn >= 0 && ctx->venc_ready) {
+    if (!frame->from_vi && venc_chn >= 0 && ctx->venc_ready) {
         if (ctx->venc_send_frame((VENC_CHN)venc_chn, src_vf, 100) == 0) {
             VENC_STREAM_S stream;
             memset(&stream, 0, sizeof(stream));
@@ -671,7 +755,7 @@ bool cs_sg2002_encode_jpeg_b64(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
         }
     }
 #if defined(CHICKSIGHT_HAS_TDL) && CHICKSIGHT_HAS_TDL
-    if (!ok && venc_chn >= 0 && ctx->tdl_enc_handle && ctx->tdl_encode_frame_raw && ctx->tdl_wrap_frame) {
+    if (!ok && !frame->from_vi && venc_chn >= 0 && ctx->tdl_enc_handle && ctx->tdl_encode_frame_raw && ctx->tdl_wrap_frame) {
         TDLImage img = ctx->tdl_wrap_frame((void *)src_vf, false, false);
         if (img) {
             uint8_t *enc_buf = NULL;
@@ -697,9 +781,18 @@ bool cs_sg2002_encode_jpeg_b64(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
         CVI_U32 mapped_len[3] = {0};
         int mapped_cnt = 0;
         if (map_vframe_planes(ctx, &src_vf->stVFrame, &raw_img, mapped, mapped_len, &mapped_cnt)) {
+            cs_raw_image_t scaled_img;
+            uint8_t *scaled_buf = NULL;
+            const cs_raw_image_t *enc_img = &raw_img;
+            if (downscale_nv21_for_preview(&raw_img, 640, &scaled_img, &scaled_buf)) {
+                enc_img = &scaled_img;
+            }
             uint8_t *sw_jpg = NULL;
             size_t sw_len = 0;
-            if (cs_jpeg_encode_raw(&raw_img, 75, &sw_jpg, &sw_len) && sw_jpg && sw_len > 0) {
+            const char *q_env = getenv("CHICKSIGHT_JPEG_QUALITY");
+            int jpg_q = (q_env && q_env[0]) ? atoi(q_env) : 65;
+            if (jpg_q < 30 || jpg_q > 95) jpg_q = 65;
+            if (cs_jpeg_encode_raw(enc_img, jpg_q, &sw_jpg, &sw_len) && sw_jpg && sw_len > 0) {
                 size_t b64_cap = ((sw_len + 2) / 3) * 4 + 32;
                 *out_b64 = (char *)malloc(b64_cap);
                 if (*out_b64) {
@@ -707,13 +800,17 @@ bool cs_sg2002_encode_jpeg_b64(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
                     ok = true;
                     if (!ctx->sw_jpeg_logged) {
                         ctx->sw_jpeg_logged = true;
-                        CS_LOGI("JPEG", "Using Pure-C software JPEG preview encoder (%zu bytes)", sw_len);
+                        CS_LOGI("JPEG", "Using Pure-C software JPEG preview encoder (%dx%d -> %zu bytes)",
+                                enc_img->width, enc_img->height, sw_len);
                     }
                 }
             }
             free(sw_jpg);
+            free(scaled_buf);
         }
-        for (int m = 0; m < mapped_cnt; m++) ctx->sys_munmap(mapped[m], mapped_len[m]);
+        for (int m = 0; m < mapped_cnt; m++) {
+            if (ctx->sys_munmap) ctx->sys_munmap(mapped[m], mapped_len[m]);
+        }
     }
 
     if (grabbed_extra) {
@@ -759,6 +856,9 @@ static bool map_vframe_planes(cs_sg2002_ctx_t *ctx, const VIDEO_FRAME_S *vf,
         return false;
     }
 
+    static bool plane_diag_logged = false;
+    const char *unc_env = getenv("CHICKSIGHT_SYS_MMAP_UNCACHED");
+    bool force_uncached = (unc_env && strcmp(unc_env, "1") == 0);
     for (int p = 0; p < planes; p++) {
         out_img->strides[p] = vf->u32Stride[p];
         if (vf->pu8VirAddr[p]) {
@@ -776,8 +876,9 @@ static bool map_vframe_planes(cs_sg2002_ctx_t *ctx, const VIDEO_FRAME_S *vf,
                 }
             }
             if (len == 0) goto fail_unmap;
-            void *va = ctx->sys_mmap_cache ? ctx->sys_mmap_cache(vf->u64PhyAddr[p], len)
-                                           : ctx->sys_mmap(vf->u64PhyAddr[p], len);
+            void *va = (!force_uncached && ctx->sys_mmap_cache)
+                ? ctx->sys_mmap_cache(vf->u64PhyAddr[p], len)
+                : ctx->sys_mmap(vf->u64PhyAddr[p], len);
             if (!va) {
                 ctx->map_err_count++;
                 if (ctx->map_err_count == 1 || (ctx->map_err_count % 300) == 0) {
@@ -786,7 +887,13 @@ static bool map_vframe_planes(cs_sg2002_ctx_t *ctx, const VIDEO_FRAME_S *vf,
                 }
                 goto fail_unmap;
             }
-            if (ctx->sys_ion_invalidate) ctx->sys_ion_invalidate(vf->u64PhyAddr[p], va, len);
+            if (!force_uncached && ctx->sys_ion_invalidate) {
+                CVI_S32 inv_rc = ctx->sys_ion_invalidate(vf->u64PhyAddr[p], va, len);
+                if (inv_rc != 0 && !plane_diag_logged) {
+                    CS_LOGW("SG2002", "CVI_SYS_IonInvalidateCache(p=%d phy=0x%llx len=%u) rc=0x%x",
+                            p, (unsigned long long)vf->u64PhyAddr[p], (unsigned)len, (unsigned)inv_rc);
+                }
+            }
             out_img->planes[p] = (const uint8_t *)va;
             mapped_ptrs[*mapped_cnt] = va;
             mapped_lens[*mapped_cnt] = len;
@@ -799,6 +906,23 @@ static bool map_vframe_planes(cs_sg2002_ctx_t *ctx, const VIDEO_FRAME_S *vf,
             }
             goto fail_unmap;
         }
+    }
+    if (!plane_diag_logged && planes == 2 && out_img->planes[0] && out_img->planes[1]) {
+        plane_diag_logged = true;
+        int w = out_img->width, h = out_img->height;
+        int s0 = out_img->strides[0] > 0 ? (int)out_img->strides[0] : w;
+        int s1 = out_img->strides[1] > 0 ? (int)out_img->strides[1] : w;
+        const uint8_t *y0 = out_img->planes[0];
+        const uint8_t *y_mid = out_img->planes[0] + (size_t)(h / 2) * (size_t)s0;
+        const uint8_t *y_bot = out_img->planes[0] + (size_t)(h - 4) * (size_t)s0;
+        const uint8_t *uv_top = out_img->planes[1];
+        const uint8_t *uv_bot = out_img->planes[1] + (size_t)(h / 2 - 4) * (size_t)s1;
+        CS_LOGI("SG2002", "Frame planes (%s): p0=0x%llx(len=%u,st=%u) p1=0x%llx(len=%u,st=%u) Y[top=%u,%u mid=%u,%u bot=%u,%u] UV[top=%u,%u bot=%u,%u]",
+                force_uncached ? "uncached" : "cached",
+                (unsigned long long)vf->u64PhyAddr[0], (unsigned)vf->u32Length[0], (unsigned)vf->u32Stride[0],
+                (unsigned long long)vf->u64PhyAddr[1], (unsigned)vf->u32Length[1], (unsigned)vf->u32Stride[1],
+                y0[0], y0[1], y_mid[0], y_mid[1], y_bot[0], y_bot[1],
+                uv_top[0], uv_top[1], uv_bot[0], uv_bot[1]);
     }
     return true;
 
@@ -837,7 +961,8 @@ bool cs_sg2002_run_inference(cs_sg2002_ctx_t *ctx, cs_sg2002_frame_t *frame,
         if (!ctx->first_frame_logged) {
             ctx->first_frame_logged = true;
             const VIDEO_FRAME_S *vf = &frame->vframe.stVFrame;
-            CS_LOGI("TPU", "First VPSS frame: %ux%u fmt=%d stride=[%u,%u,%u] vir0=%d phy0=0x%llx -> net=%dx%d %s",
+            CS_LOGI("TPU", "First %s frame: %ux%u fmt=%d stride=[%u,%u,%u] vir0=%d phy0=0x%llx -> net=%dx%d %s",
+                    frame->from_vi ? "VI" : "VPSS",
                     vf->u32Width, vf->u32Height, (int)vf->enPixelFormat,
                     vf->u32Stride[0], vf->u32Stride[1], vf->u32Stride[2],
                     vf->pu8VirAddr[0] ? 1 : 0, (unsigned long long)vf->u64PhyAddr[0],

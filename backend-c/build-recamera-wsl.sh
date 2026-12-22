@@ -18,6 +18,10 @@
 #   BUILD_DIR=<path>    (default: <repo>/build-recamera)
 #   DIST_DIR=<path>     (default: <repo>/dist)
 
+if [ -z "${BASH_VERSION:-}" ]; then
+  exec bash "$0" "$@"
+fi
+
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -139,13 +143,72 @@ if [ ! -f "${DEPS_DIR}/cviruntime/include/cviruntime.h" ]; then
   git -C "${DEPS_DIR}/cviruntime" sparse-checkout set include
 fi
 
-if [ ! -f "${DEPS_DIR}/cvi_mpi/include/cvi_vpss.h" ] || [ ! -d "${DEPS_DIR}/cvi_mpi/modules/isp/include" ]; then
-  rm -rf "${DEPS_DIR}/cvi_mpi"
-  git clone --depth=1 --filter=blob:none --sparse \
-    --branch "${CVI_MPI_REF}" \
-    https://github.com/sophgo/cvi_mpi.git "${DEPS_DIR}/cvi_mpi" || clone_hint "sophgo/cvi_mpi"
-  git -C "${DEPS_DIR}/cvi_mpi" sparse-checkout set include modules/isp/include modules/bin/include
-fi
+ensure_cvi_mpi_headers() {
+  local mpi_dir="${DEPS_DIR}/cvi_mpi"
+  local req_headers="cvi_vpss.h cvi_vi.h cvi_isp.h cvi_sns_ctrl.h cvi_ae.h cvi_awb.h cvi_comm_isp.h"
+  local missing=0
+  local h
+  if [ ! -d "${mpi_dir}/.git" ]; then
+    missing=1
+  else
+    for h in ${req_headers}; do
+      if [ -z "$(find "${mpi_dir}" -type f -name "${h}" 2>/dev/null | sed -n '1p')" ]; then
+        missing=1
+        break
+      fi
+    done
+  fi
+
+  if [ "${missing}" -eq 1 ]; then
+    if [ ! -d "${mpi_dir}/.git" ]; then
+      rm -rf "${mpi_dir}"
+      git clone --depth=1 --filter=blob:none --sparse \
+        --branch "${CVI_MPI_REF}" \
+        https://github.com/sophgo/cvi_mpi.git "${mpi_dir}" || clone_hint "sophgo/cvi_mpi"
+    fi
+    local sparse_dirs
+    sparse_dirs="$(
+      git -C "${mpi_dir}" ls-tree -r --name-only HEAD | python3 -c '
+import sys, os
+targets = {
+    "cvi_vpss.h", "cvi_vi.h", "cvi_isp.h", "cvi_sns_ctrl.h",
+    "cvi_ae.h", "cvi_awb.h", "cvi_comm_isp.h", "cvi_comm_vi.h",
+    "cvi_comm_vpss.h", "cvi_comm_sns.h", "cvi_comm_3a.h", "cvi_bin.h",
+    "cvi_sys.h", "cvi_vb.h"
+}
+dirs = {"include"}
+for raw in sys.stdin:
+    p = raw.strip()
+    if not p:
+        continue
+    name = os.path.basename(p)
+    d = os.path.dirname(p)
+    if any(skip in d for skip in ("cv180x", "cv182x", "cv183x", "mars", "athena")):
+        continue
+    if name in targets and d:
+        dirs.add(d)
+    elif p.startswith(("modules/isp/include/", "modules/bin/include/", "include/isp/")):
+        dirs.add(d)
+for d in sorted(dirs):
+    print(d)
+'
+    )"
+    echo "  -> Sparse-checking cvi_mpi dirs:"
+    printf '%s\n' "${sparse_dirs}" | sed 's/^/     /'
+    # shellcheck disable=SC2086
+    git -C "${mpi_dir}" sparse-checkout set --cone ${sparse_dirs} || \
+      git -C "${mpi_dir}" sparse-checkout set include modules/isp/include modules/bin/include
+  fi
+
+  echo "  -> Verified cvi_mpi headers:"
+  for h in ${req_headers} cvi_bin.h; do
+    local found
+    found="$(find "${mpi_dir}" -type f -name "${h}" 2>/dev/null | sed -n '1p' || true)"
+    echo "     ${h}: ${found:-MISSING}"
+  done
+}
+
+ensure_cvi_mpi_headers
 
 if [ ! -f "${DEPS_DIR}/tdl_sdk/include/c_apis/tdl_sdk.h" ]; then
   rm -rf "${DEPS_DIR}/tdl_sdk"
@@ -167,6 +230,7 @@ cmake -S backend-c -B "${BUILD_DIR}" -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="${REPO_ROOT}/backend-c/cmake/toolchain-sg2002-recamera-musl.cmake" \
   -DCHICKSIGHT_SG2002_TDL=ON \
   -DCHICKSIGHT_TDL_DLOPEN=ON \
+  -DCHICKSIGHT_REQUIRE_VI_ISP=ON \
   -DCHICKSIGHT_USE_LIBCURL=OFF \
   -DCHICKSIGHT_BUILD_TESTS=OFF \
   -DCVIRUNTIME_ROOT="${DEPS_DIR}/cviruntime" \
@@ -183,7 +247,12 @@ FILE_OUT="$(file "${BIN}")"
 echo "${FILE_OUT}"
 echo "${FILE_OUT}" | grep -q "ELF 64-bit LSB"
 echo "${FILE_OUT}" | grep -qi "RISC-V"
-readelf -l "${BIN}" | grep -E "INTERP|interpreter" || true
+riscv64-unknown-linux-musl-readelf -l "${BIN}" | grep -E "INTERP|interpreter" || true
+DYNSYMS="$(riscv64-unknown-linux-musl-readelf -W --dyn-syms "${BIN}")"
+for sym in __atomic_compare_exchange_1 memcpy memmove memset; do
+  printf '%s\n' "${DYNSYMS}" | grep -qE "[[:space:]]${sym}$"
+done
+echo "  [OK] __atomic_compare_exchange_1 + safe memcpy/memmove/memset exported in .dynsym"
 
 sh -n backend-c/deploy/recamera/init.d/S92chicksight
 sh -n backend-c/deploy/recamera/install.sh

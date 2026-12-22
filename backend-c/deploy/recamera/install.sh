@@ -62,8 +62,10 @@ find_blocking_pids() {
         PID="${CMD_FILE#/proc/}"
         PID="${PID%/cmdline}"
         [ "$PID" = "$$" ] && continue
-        ARGV0=$(tr '\0' '\n' < "$CMD_FILE" 2>/dev/null | head -n 1 || true)
-        ARGV1=$(tr '\0' '\n' < "$CMD_FILE" 2>/dev/null | sed -n '2p' || true)
+        CMD_CONTENT=$( { tr '\0' '\n' < "$CMD_FILE"; } 2>/dev/null || true )
+        [ -z "$CMD_CONTENT" ] && continue
+        ARGV0=$(printf '%s\n' "$CMD_CONTENT" | sed -n '1p')
+        ARGV1=$(printf '%s\n' "$CMD_CONTENT" | sed -n '2p')
         [ -z "$ARGV0" ] && continue
         ARGV0_BASE=$(basename "$ARGV0" 2>/dev/null || true)
         ARGV1_BASE=$(basename "$ARGV1" 2>/dev/null || true)
@@ -313,7 +315,14 @@ chmod 0755 "$INIT_DST"
 
 echo ""
 echo "[Aktivasi] Menjalankan service ChickSight & memverifikasi kesiapan penuh..."
-"$INIT_DST" start
+if ! "$INIT_DST" start; then
+    echo "" >&2
+    echo "--- Log Terakhir (${LOGFILE}) ---" >&2
+    [ -f "$LOGFILE" ] && tail -n 60 "$LOGFILE" >&2 || echo "<log belum ada>" >&2
+    echo "--- dmesg (tail -n 20) ---" >&2
+    command -v dmesg >/dev/null 2>&1 && dmesg | tail -n 20 >&2 || true
+    exit 1
+fi
 
 # 4. Tunggu & pastikan semua lapisan hidup penuh sebelum install.sh keluar:
 #    (1) Proses aktif, (2) Backend HTTP /api/health, (3) WS /ws/live & :8090 handshake 101,

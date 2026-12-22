@@ -352,7 +352,8 @@ static void apply_detection_locked(struct cs_store *s, int user_id, const cJSON 
         cJSON_AddStringToObject(ws_msg, "type", "detection:frame");
         cJSON_AddNumberToObject(ws_msg, "userId", user_id);
         cJSON_AddStringToObject(ws_msg, "source", source);
-        cJSON_AddItemToObject(ws_msg, "frame", cs_parsed_frame_to_json(parsed, false));
+        cJSON_AddItemToObject(ws_msg, "frame",
+                              cs_parsed_frame_to_json(parsed, parsed->image_base64 != NULL));
         emit->frame_ws_json = cJSON_PrintUnformatted(ws_msg);
         cJSON_Delete(ws_msg);
     }

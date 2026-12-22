@@ -1,0 +1,1455 @@
+[root@reCamera]/tmp/chicksight-backend# cat /var/log/chicksight-backend.log
+
+=== [Thu Jan  1 00:00:23 UTC 1970] Starting chicksight-backend ===
+1970-01-01 00:00:23.906 [INFO] [MAIN] Starting ChickSight Pure-C backend logLevel=INFO port=1880 camPort=8090 db=/userdata/chicksight/chicksight-db.json model=/userdata/Models/model.cvimodel type=yolov11 vpss=(0,0) venc=1 workers=4
+1970-01-01 00:00:23.908 [INFO] [STORE] Loaded DB /userdata/chicksight/chicksight-db.json (users=1 batches=0 snapshots=0)
+1970-01-01 00:00:23.911 [INFO] [PIPE] Model config meta: labels=0 net=640x640 tiou=0.45 tscore=0.00
+1970-01-01 00:00:24.110 [INFO] [SG2002] Loaded libcvikernel.so from /mnt/system/lib/libcvikernel.so
+1970-01-01 00:00:24.110 [INFO] [SG2002] Loaded sys lib from /mnt/system/usr/lib/libsys.so
+1970-01-01 00:00:24.114 [INFO] [SG2002] Loaded libvpss.so from /mnt/system/usr/lib/libvpss.so
+1970-01-01 00:00:24.116 [INFO] [SG2002] Loaded venc/vpu lib from /mnt/system/usr/lib/libvenc.so
+1970-01-01 00:00:24.140 [INFO] [SG2002] Loaded libcviruntime.so from /mnt/system/lib/libcviruntime.so
+1970-01-01 00:00:24.141 [INFO] [SG2002] Runtime probe summary: vpss=1 sys=1 cviruntime=1 venc=1 tdl=0
+1970-01-01 00:00:24.142 [INFO] [HTTP] Server ready (apiPort=1880 camPort=8090 camBound=1 workers=4)
+ChickSight C Backend listening on http://0.0.0.0:1880 (ws://0.0.0.0:1880/ws/live)
+Direct reCamera-compatible WS stream listening on ws://0.0.0.0:8090
+1970-01-01 00:00:24.156 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #1
+1970-01-01 00:00:24.160 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:00:24.160 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:00:24.181 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:00:24.181 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:00:24.181 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:00:24.181 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:00:24.182 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:00:24.182 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:00:24.182 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:00:24.315 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:00:24.315 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:00:24.315 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:00:24.316 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:00:24.316 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:00:24.316 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:00:24.316 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:00:24.357 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:00:24.357 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:00:24.357 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:00:24.358 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:00:24.358 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:00:24.358 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:00:24.358 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:00:24.358 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:00:24.575 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:00:24.630 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:00:24.630 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:00:24.631 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:00:24.631 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:00:24.642 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:00:24.653 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:00:24.671 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:00:24.726 [INFO] [TPU] Loaded .cvimodel via libcviruntime.so (/userdata/Models/model.cvimodel): in=1 out=6
+1970-01-01 00:00:24.726 [INFO] [TPU]   in[0]: dims=[1,640,640,3] fmt=7 qscale=1.000000 zp=0 mem=1228800
+1970-01-01 00:00:24.726 [INFO] [TPU]   out[0]: ndim=4 dims=[1,64,80,80] fmt=0 qscale=1.000000 zp=0
+1970-01-01 00:00:24.726 [INFO] [TPU]   out[1]: ndim=4 dims=[1,1,80,80] fmt=0 qscale=1.000000 zp=0
+1970-01-01 00:00:24.726 [INFO] [TPU]   out[2]: ndim=4 dims=[1,64,40,40] fmt=0 qscale=1.000000 zp=0
+1970-01-01 00:00:24.726 [INFO] [TPU]   out[3]: ndim=4 dims=[1,1,40,40] fmt=0 qscale=1.000000 zp=0
+1970-01-01 00:00:24.726 [INFO] [TPU]   out[4]: ndim=4 dims=[1,64,20,20] fmt=0 qscale=1.000000 zp=0
+1970-01-01 00:00:24.726 [INFO] [TPU]   out[5]: ndim=4 dims=[1,1,20,20] fmt=0 qscale=1.000000 zp=0
+1970-01-01 00:00:25.172 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:00:25.177 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:00:25.179 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=1)
+1970-01-01 00:00:29.192 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #2
+1970-01-01 00:00:29.194 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:00:29.195 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:00:29.195 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:00:29.195 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:00:29.195 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:00:29.195 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:00:29.195 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:00:29.195 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:00:29.196 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:00:29.199 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:00:29.199 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:00:29.199 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:00:29.200 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:00:29.200 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:00:29.200 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:00:29.200 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:00:29.241 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:00:29.241 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:00:29.241 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:00:29.242 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:00:29.242 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:00:29.242 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:00:29.242 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:00:29.242 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:00:29.407 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:00:29.411 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:00:29.411 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:00:29.412 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:00:29.412 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:00:29.422 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:00:29.429 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:00:29.439 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:00:29.937 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:00:29.941 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:00:34.233 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #3
+1970-01-01 00:00:34.236 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:00:34.236 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:00:34.236 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:00:34.236 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:00:34.236 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:00:34.236 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:00:34.237 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:00:34.237 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:00:34.237 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:00:34.241 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:00:34.241 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:00:34.241 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:00:34.241 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:00:34.241 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:00:34.241 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:00:34.241 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:00:34.282 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:00:34.282 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:00:34.282 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:00:34.282 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:00:34.283 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:00:34.283 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:00:34.283 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:00:34.283 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:00:34.449 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:00:34.451 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:00:34.451 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:00:34.452 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:00:34.452 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:00:34.460 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:00:34.461 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:00:34.470 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:00:34.970 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:00:34.971 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:00:44.537 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=300)
+1970-01-01 00:01:01.799 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=600)
+1970-01-01 00:01:04.245 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #4
+1970-01-01 00:01:04.247 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:01:04.247 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:01:04.248 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:01:04.248 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:01:04.248 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:01:04.248 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:01:04.248 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:01:04.248 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:01:04.249 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:01:04.251 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:01:04.251 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:01:04.251 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:01:04.251 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:01:04.251 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:01:04.251 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:01:04.251 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:01:04.292 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:01:04.292 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:01:04.292 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:01:04.293 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:01:04.293 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:01:04.293 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:01:04.293 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:01:04.293 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:01:04.460 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:01:04.462 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:01:04.462 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:01:04.462 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:01:04.462 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:01:04.470 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:01:04.471 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:01:04.480 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:01:04.980 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:01:04.981 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:01:19.601 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=900)
+1970-01-01 00:01:34.278 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #5
+1970-01-01 00:01:34.280 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:01:34.280 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:01:34.280 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:01:34.280 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:01:34.280 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:01:34.280 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:01:34.281 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:01:34.281 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:01:34.281 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:01:34.283 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:01:34.283 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:01:34.283 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:01:34.283 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:01:34.283 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:01:34.284 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:01:34.284 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:01:34.324 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:01:34.324 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:01:34.325 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:01:34.325 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:01:34.325 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:01:34.325 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:01:34.325 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:01:34.325 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:01:34.492 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:01:34.495 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:01:34.495 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:01:34.495 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:01:34.495 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:01:34.503 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:01:34.505 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:01:34.513 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:01:35.013 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:01:35.014 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:01:37.405 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=1200)
+1970-01-01 00:01:54.470 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=1500)
+1970-01-01 00:02:04.311 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #6
+1970-01-01 00:02:04.313 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:02:04.313 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:02:04.314 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:02:04.314 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:02:04.314 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:02:04.314 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:02:04.314 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:02:04.314 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:02:04.315 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:02:04.317 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:02:04.317 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:02:04.317 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:02:04.317 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:02:04.317 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:02:04.317 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:02:04.318 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:02:04.358 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:02:04.358 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:02:04.358 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:02:04.359 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:02:04.359 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:02:04.359 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:02:04.359 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:02:04.359 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:02:04.526 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:02:04.528 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:02:04.528 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:02:04.528 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:02:04.528 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:02:04.536 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:02:04.538 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:02:04.546 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:02:05.047 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:02:05.048 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:02:12.274 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=1800)
+1970-01-01 00:02:29.339 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=2100)
+1970-01-01 00:02:34.344 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #7
+1970-01-01 00:02:34.346 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:02:34.346 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:02:34.346 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:02:34.346 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:02:34.346 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:02:34.347 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:02:34.347 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:02:34.347 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:02:34.347 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:02:34.350 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:02:34.350 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:02:34.350 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:02:34.350 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:02:34.350 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:02:34.350 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:02:34.350 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:02:34.390 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:02:34.391 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:02:34.391 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:02:34.391 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:02:34.391 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:02:34.391 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:02:34.392 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:02:34.392 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:02:34.558 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:02:34.561 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:02:34.561 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:02:34.561 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:02:34.561 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:02:34.569 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:02:34.570 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:02:34.579 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:02:35.080 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:02:35.080 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:02:47.141 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=2400)
+1970-01-01 00:03:04.206 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=2700)
+1970-01-01 00:03:04.376 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #8
+1970-01-01 00:03:04.378 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:03:04.379 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:03:04.379 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:03:04.379 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:03:04.379 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:03:04.379 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:03:04.379 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:03:04.379 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:03:04.380 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:03:04.382 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:03:04.382 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:03:04.382 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:03:04.382 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:03:04.382 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:03:04.383 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:03:04.383 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:03:04.423 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:03:04.423 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:03:04.423 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:03:04.424 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:03:04.424 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:03:04.424 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:03:04.424 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:03:04.424 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:03:04.591 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:03:04.593 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:03:04.593 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:03:04.593 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:03:04.593 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:03:04.601 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:03:04.602 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:03:04.611 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:03:05.111 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:03:05.112 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:03:22.009 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=3000)
+1970-01-01 00:03:34.411 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #9
+1970-01-01 00:03:34.413 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:03:34.413 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:03:34.414 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:03:34.414 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:03:34.414 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:03:34.414 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:03:34.414 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:03:34.414 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:03:34.415 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:03:34.417 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:03:34.417 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:03:34.417 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:03:34.417 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:03:34.417 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:03:34.417 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:03:34.417 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:03:34.458 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:03:34.458 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:03:34.458 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:03:34.459 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:03:34.459 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:03:34.459 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:03:34.459 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:03:34.459 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:03:34.626 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:03:34.628 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:03:34.628 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:03:34.628 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:03:34.628 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:03:34.636 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:03:34.637 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:03:34.646 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:03:35.146 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:03:35.147 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:03:39.819 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=3300)
+1970-01-01 00:03:56.913 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=3600)
+1970-01-01 00:04:04.421 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #10
+1970-01-01 00:04:04.423 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:04:04.423 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:04:04.423 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:04:04.423 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:04:04.423 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:04:04.423 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:04:04.424 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:04:04.424 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:04:04.425 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:04:04.427 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:04:04.427 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:04:04.427 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:04:04.427 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:04:04.427 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:04:04.427 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:04:04.427 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:04:04.467 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:04:04.468 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:04:04.468 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:04:04.468 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:04:04.469 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:04:04.469 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:04:04.469 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:04:04.469 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:04:04.636 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:04:04.638 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:04:04.638 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:04:04.638 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:04:04.638 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:04:04.646 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:04:04.647 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:04:04.656 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:04:05.157 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:04:05.157 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:04:14.714 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=3900)
+1970-01-01 00:04:31.777 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=4200)
+1970-01-01 00:04:34.450 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #11
+1970-01-01 00:04:34.452 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:04:34.453 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:04:34.453 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:04:34.453 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:04:34.453 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:04:34.453 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:04:34.453 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:04:34.453 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:04:34.454 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:04:34.456 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:04:34.456 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:04:34.456 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:04:34.456 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:04:34.456 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:04:34.457 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:04:34.457 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:04:34.497 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:04:34.497 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:04:34.497 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:04:34.498 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:04:34.498 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:04:34.498 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:04:34.498 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:04:34.498 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:04:34.665 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:04:34.667 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:04:34.667 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:04:34.667 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:04:34.667 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:04:34.675 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:04:34.677 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:04:34.685 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:04:35.186 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:04:35.187 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:04:49.605 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=4500)
+1970-01-01 00:05:04.461 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #12
+1970-01-01 00:05:04.463 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:05:04.463 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:05:04.463 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:05:04.463 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:05:04.463 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:05:04.463 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:05:04.463 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:05:04.464 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:05:04.465 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:05:04.466 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:05:04.466 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:05:04.467 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:05:04.467 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:05:04.467 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:05:04.467 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:05:04.467 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:05:04.507 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:05:04.507 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:05:04.507 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:05:04.508 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:05:04.508 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:05:04.508 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:05:04.508 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:05:04.508 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:05:04.676 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:05:04.678 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:05:04.678 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:05:04.678 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:05:04.678 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:05:04.686 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:05:04.688 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:05:04.696 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:05:05.196 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:05:05.197 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:05:07.418 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=4800)
+1970-01-01 00:05:24.480 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=5100)
+1970-01-01 00:05:34.491 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #13
+1970-01-01 00:05:34.493 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:05:34.493 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:05:34.493 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:05:34.493 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:05:34.493 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:05:34.494 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:05:34.494 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:05:34.494 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:05:34.494 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:05:34.497 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:05:34.497 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:05:34.497 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:05:34.497 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:05:34.497 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:05:34.497 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:05:34.497 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:05:34.538 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:05:34.538 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:05:34.538 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:05:34.539 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:05:34.539 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:05:34.539 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:05:34.539 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:05:34.539 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:05:34.706 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:05:34.708 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:05:34.708 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:05:34.708 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:05:34.708 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:05:34.716 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:05:34.717 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:05:34.726 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:05:35.226 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:05:35.227 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:05:42.281 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=5400)
+1970-01-01 00:05:59.342 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=5700)
+1970-01-01 00:06:04.519 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #14
+1970-01-01 00:06:04.521 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:06:04.521 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:06:04.521 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:06:04.521 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:06:04.521 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:06:04.522 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:06:04.522 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:06:04.522 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:06:04.522 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:06:04.525 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:06:04.525 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:06:04.525 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:06:04.525 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:06:04.525 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:06:04.525 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:06:04.525 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:06:04.566 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:06:04.566 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:06:04.566 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:06:04.567 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:06:04.567 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:06:04.567 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:06:04.567 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:06:04.567 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:06:04.734 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:06:04.736 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:06:04.736 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:06:04.736 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:06:04.736 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:06:04.744 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:06:04.745 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:06:04.754 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:06:05.254 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:06:05.255 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:06:17.144 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=6000)
+1970-01-01 00:06:34.206 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=6300)
+1970-01-01 00:06:34.547 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #15
+1970-01-01 00:06:34.550 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:06:34.550 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:06:34.550 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:06:34.550 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:06:34.550 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:06:34.550 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:06:34.550 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:06:34.550 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:06:34.551 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:06:34.553 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:06:34.553 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:06:34.553 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:06:34.553 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:06:34.553 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:06:34.554 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:06:34.554 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:06:34.594 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:06:34.594 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:06:34.594 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:06:34.595 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:06:34.595 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:06:34.595 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:06:34.595 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:06:34.595 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:06:34.762 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:06:34.764 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:06:34.764 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:06:34.765 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:06:34.765 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:06:34.773 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:06:34.774 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:06:34.782 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:06:35.283 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:06:35.284 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:06:52.011 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=6600)
+1970-01-01 00:07:04.583 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #16
+1970-01-01 00:07:04.586 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:07:04.586 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:07:04.586 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:07:04.586 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:07:04.586 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:07:04.586 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:07:04.586 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:07:04.587 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:07:04.587 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:07:04.589 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:07:04.590 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:07:04.590 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:07:04.590 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:07:04.590 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:07:04.590 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:07:04.590 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:07:04.630 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:07:04.630 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:07:04.630 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:07:04.631 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:07:04.631 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:07:04.631 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:07:04.631 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:07:04.631 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:07:04.798 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:07:04.800 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:07:04.801 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:07:04.801 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:07:04.801 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:07:04.809 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:07:04.810 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:07:04.818 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:07:05.319 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:07:05.320 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:07:09.815 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=6900)
+1970-01-01 00:07:26.879 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=7200)
+1970-01-01 00:07:34.614 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #17
+1970-01-01 00:07:34.617 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:07:34.617 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:07:34.617 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:07:34.617 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:07:34.617 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:07:34.617 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:07:34.617 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:07:34.618 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:07:34.618 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:07:34.620 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:07:34.621 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:07:34.621 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:07:34.621 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:07:34.621 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:07:34.621 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:07:34.621 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:07:34.661 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:07:34.661 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:07:34.661 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:07:34.662 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:07:34.662 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:07:34.662 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:07:34.662 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:07:34.662 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:07:34.829 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:07:34.831 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:07:34.831 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:07:34.832 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:07:34.832 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:07:34.840 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:07:34.841 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:07:34.849 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:07:35.349 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:07:35.351 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:07:44.680 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=7500)
+1970-01-01 00:08:01.742 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=7800)
+1970-01-01 00:08:04.643 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #18
+1970-01-01 00:08:04.645 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:08:04.645 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:08:04.645 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:08:04.645 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:08:04.646 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:08:04.646 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:08:04.646 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:08:04.646 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:08:04.646 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:08:04.649 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:08:04.649 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:08:04.649 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:08:04.649 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:08:04.649 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:08:04.649 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:08:04.649 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:08:04.689 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:08:04.690 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:08:04.690 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:08:04.690 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:08:04.690 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:08:04.690 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:08:04.691 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:08:04.691 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:08:04.858 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:08:04.860 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:08:04.860 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:08:04.860 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:08:04.860 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:08:04.868 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:08:04.869 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:08:04.878 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:08:05.379 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:08:05.379 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:08:19.545 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=8100)
+1970-01-01 00:08:34.676 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #19
+1970-01-01 00:08:34.678 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:08:34.678 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:08:34.679 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:08:34.679 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:08:34.679 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:08:34.679 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:08:34.679 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:08:34.679 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:08:34.680 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:08:34.682 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:08:34.682 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:08:34.682 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:08:34.682 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:08:34.682 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:08:34.682 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:08:34.682 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:08:34.723 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:08:34.723 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:08:34.723 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:08:34.724 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:08:34.724 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:08:34.724 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:08:34.724 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:08:34.724 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:08:34.891 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:08:34.893 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:08:34.893 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:08:34.893 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:08:34.893 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:08:34.901 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:08:34.902 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:08:34.911 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:08:35.411 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:08:35.412 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:08:37.348 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=8400)
+1970-01-01 00:08:54.412 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=8700)
+1970-01-01 00:09:04.709 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #20
+1970-01-01 00:09:04.711 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:09:04.711 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:09:04.712 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:09:04.712 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:09:04.712 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:09:04.712 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:09:04.712 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:09:04.712 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:09:04.713 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:09:04.715 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:09:04.715 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:09:04.715 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:09:04.715 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:09:04.715 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:09:04.715 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:09:04.715 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:09:04.756 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:09:04.756 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:09:04.756 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:09:04.757 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:09:04.757 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:09:04.757 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:09:04.757 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:09:04.757 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:09:04.924 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:09:04.926 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:09:04.926 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:09:04.926 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:09:04.927 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:09:04.934 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:09:04.936 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:09:04.944 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:09:05.444 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:09:05.445 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:09:12.217 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=9000)
+1970-01-01 00:09:29.284 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=9300)
+1970-01-01 00:09:34.745 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #21
+1970-01-01 00:09:34.747 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:09:34.747 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:09:34.748 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:09:34.748 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:09:34.748 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:09:34.748 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:09:34.748 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:09:34.748 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:09:34.749 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:09:34.751 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:09:34.751 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:09:34.751 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:09:34.751 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:09:34.751 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:09:34.751 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:09:34.751 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:09:34.792 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:09:34.792 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:09:34.792 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:09:34.793 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:09:34.793 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:09:34.793 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:09:34.793 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:09:34.793 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:09:34.960 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:09:34.962 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:09:34.962 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:09:34.962 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:09:34.962 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:09:34.970 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:09:34.971 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:09:34.980 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:09:35.481 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:09:35.481 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:09:47.087 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=9600)
+1970-01-01 00:10:04.153 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=9900)
+1970-01-01 00:10:04.778 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #22
+1970-01-01 00:10:04.781 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:10:04.781 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:10:04.781 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:10:04.781 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:10:04.781 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:10:04.781 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:10:04.781 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:10:04.782 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:10:04.782 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:10:04.784 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:10:04.785 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:10:04.785 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:10:04.785 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:10:04.785 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:10:04.785 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:10:04.785 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:10:04.825 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:10:04.825 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:10:04.825 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:10:04.826 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:10:04.826 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:10:04.826 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:10:04.826 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:10:04.826 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:10:04.993 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:10:04.995 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:10:04.995 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:10:04.996 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:10:04.996 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:10:05.004 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:10:05.005 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:10:05.014 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:10:05.515 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:10:05.515 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:10:21.956 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=10200)
+1970-01-01 00:10:34.809 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #23
+1970-01-01 00:10:34.811 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:10:34.811 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:10:34.812 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:10:34.812 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:10:34.812 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:10:34.812 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:10:34.812 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:10:34.812 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:10:34.813 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:10:34.815 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:10:34.815 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:10:34.815 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:10:34.815 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:10:34.815 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:10:34.815 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:10:34.815 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:10:34.856 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:10:34.856 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:10:34.856 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:10:34.857 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:10:34.857 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:10:34.857 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:10:34.857 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:10:34.857 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:10:35.024 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:10:35.027 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:10:35.027 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:10:35.027 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:10:35.027 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:10:35.035 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:10:35.037 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:10:35.045 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:10:35.545 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:10:35.546 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:10:39.757 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=10500)
+1970-01-01 00:10:56.898 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=10800)
+1970-01-01 00:11:04.817 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #24
+1970-01-01 00:11:04.819 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:11:04.819 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:11:04.819 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:11:04.819 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:11:04.819 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:11:04.819 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:11:04.819 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:11:04.819 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:11:04.820 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:11:04.822 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:11:04.822 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:11:04.822 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:11:04.823 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:11:04.823 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:11:04.823 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:11:04.823 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:11:04.863 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:11:04.863 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:11:04.863 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:11:04.864 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:11:04.864 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:11:04.864 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:11:04.864 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:11:04.864 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:11:05.034 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:11:05.036 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:11:05.036 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:11:05.036 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:11:05.037 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:11:05.044 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:11:05.046 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:11:05.054 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:11:05.555 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:11:05.556 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:11:14.725 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=11100)
+1970-01-01 00:11:31.790 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=11400)
+1970-01-01 00:11:34.866 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #25
+1970-01-01 00:11:34.868 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:11:34.868 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:11:34.869 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fe2658820)
+1970-01-01 00:11:34.869 [INFO] [CAM] step: sns_obj=0x3fe25b1220 sys_exit=0x3fe26285e0 vb_exit=0x3fe262caa0 patchI2c=0x3fe25ad0c0 setBus=0x3fe25ad0dc getRx=0x3fe25addb4 regCb=0x3fe25adb12
+1970-01-01 00:11:34.869 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:11:34.869 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:11:34.869 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:11:34.869 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:11:34.870 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:11:34.872 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:11:34.872 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:11:34.872 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:11:34.872 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:11:34.872 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:11:34.872 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:11:34.873 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:11:34.913 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:11:34.913 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:11:34.913 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8d228000) va(0x0x3fe1986000) size(311584)
+1970-01-01 00:11:34.914 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:11:34.914 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:11:34.914 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:11:34.914 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:11:34.914 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:11:35.081 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:11:35.083 2407 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:11:35.083 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:11:35.083 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:11:35.083 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:11:35.091 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:11:35.093 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:11:35.102 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003
+1970-01-01 00:11:35.602 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:11:35.603 2407 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8d228000) va(0x0x3fe1986000)
+1970-01-01 00:11:42.917 [INFO] [MAIN] Shutdown requested (captured=0 inferred=0 dropped=0)
+Shutting down ChickSight C Backend...
+
+=== [Thu Jan  1 00:11:55 UTC 1970] Starting chicksight-backend ===
+1970-01-01 00:11:55.554 [INFO] [MAIN] Starting ChickSight Pure-C backend logLevel=INFO port=1880 camPort=8090 db=/userdata/chicksight/chicksight-db.json model=/userdata/Models/model.cvimodel type=yolov11 vpss=(0,0) venc=1 workers=4
+1970-01-01 00:11:55.555 [INFO] [STORE] Loaded DB /userdata/chicksight/chicksight-db.json (users=1 batches=0 snapshots=0)
+1970-01-01 00:11:55.558 [INFO] [PIPE] Model config meta: labels=0 net=640x640 tiou=0.45 tscore=0.00
+1970-01-01 00:11:55.596 [INFO] [SG2002] Loaded libcvikernel.so from /mnt/system/lib/libcvikernel.so
+1970-01-01 00:11:55.596 [INFO] [SG2002] Loaded sys lib from /mnt/system/usr/lib/libsys.so
+1970-01-01 00:11:55.597 [INFO] [SG2002] Loaded libvpss.so from /mnt/system/usr/lib/libvpss.so
+1970-01-01 00:11:55.598 [INFO] [SG2002] Loaded venc/vpu lib from /mnt/system/usr/lib/libvenc.so
+1970-01-01 00:11:55.603 [INFO] [SG2002] Loaded libcviruntime.so from /mnt/system/lib/libcviruntime.so
+1970-01-01 00:11:55.604 [INFO] [SG2002] Runtime probe summary: vpss=1 sys=1 cviruntime=1 venc=1 tdl=0
+1970-01-01 00:11:55.605 [INFO] [HTTP] Server ready (apiPort=1880 camPort=8090 camBound=1 workers=4)
+ChickSight C Backend listening on http://0.0.0.0:1880 (ws://0.0.0.0:1880/ws/live)
+Direct reCamera-compatible WS stream listening on ws://0.0.0.0:8090
+1970-01-01 00:11:55.624 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #1
+1970-01-01 00:11:55.628 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:11:55.628 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:11:55.628 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fd80a7820)
+1970-01-01 00:11:55.629 [INFO] [CAM] step: sns_obj=0x3fd8000220 sys_exit=0x3fd80775e0 vb_exit=0x3fd807baa0 patchI2c=0x3fd7ffc0c0 setBus=0x3fd7ffc0dc getRx=0x3fd7ffcdb4 regCb=0x3fd7ffcb12
+1970-01-01 00:11:55.629 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:11:55.629 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:11:55.629 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:11:55.629 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:11:55.629 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:11:55.734 [INFO] [TPU] Loaded .cvimodel via libcviruntime.so (/userdata/Models/model.cvimodel): in=1 out=6
+1970-01-01 00:11:55.734 [INFO] [TPU]   in[0]: dims=[1,640,640,3] fmt=7 qscale=1.000000 zp=0 mem=1228800
+1970-01-01 00:11:55.734 [INFO] [TPU]   out[0]: ndim=4 dims=[1,64,80,80] fmt=0 qscale=1.000000 zp=0
+1970-01-01 00:11:55.734 [INFO] [TPU]   out[1]: ndim=4 dims=[1,1,80,80] fmt=0 qscale=1.000000 zp=0
+1970-01-01 00:11:55.734 [INFO] [TPU]   out[2]: ndim=4 dims=[1,64,40,40] fmt=0 qscale=1.000000 zp=0
+1970-01-01 00:11:55.734 [INFO] [TPU]   out[3]: ndim=4 dims=[1,1,40,40] fmt=0 qscale=1.000000 zp=0
+1970-01-01 00:11:55.734 [INFO] [TPU]   out[4]: ndim=4 dims=[1,64,20,20] fmt=0 qscale=1.000000 zp=0
+1970-01-01 00:11:55.734 [INFO] [TPU]   out[5]: ndim=4 dims=[1,1,20,20] fmt=0 qscale=1.000000 zp=0
+1970-01-01 00:11:55.757 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:11:55.758 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:11:55.758 [INFO] [CAM] step: CVI_SYS_SetVPSSModeEx(SINGLE, dev1=INPUT_ISP)
+1970-01-01 00:11:55.758 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:11:55.758 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:11:55.758 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:11:55.758 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:11:55.758 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:11:55.798 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:11:55.799 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:11:55.799 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8dbfc000) va(0x0x3fd69a5000) size(311584)
+1970-01-01 00:11:55.800 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:11:55.800 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:11:55.800 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:11:55.800 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:11:55.800 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:11:55.967 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:11:55.970 1543 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:11:55.970 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:11:55.970 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:11:55.970 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:11:55.978 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:11:55.979 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:11:55.987 [WARN] [CAM] CVI_VPSS_CreateGrp(0) dev=0 rc=0xc0068003; retrying dev=1
+1970-01-01 00:11:55.996 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003 (dev=1)
+1970-01-01 00:11:56.496 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:11:56.497 1543 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8dbfc000) va(0x0x3fd69a5000)
+1970-01-01 00:11:56.499 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=1)
+1970-01-01 00:11:57.625 [WARN] [WS] Rejected /ws/live upgrade: invalid or missing token
+1970-01-01 00:11:57.636 [INFO] [WS] Client connected slot=0 fd=9 ch=1 user=0 active=1
+1970-01-01 00:11:57.680 [INFO] [WS] Client disconnected slot=0 fd=9 ch=1 user=0 reason=close_frame
+1970-01-01 00:12:00.675 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #2
+1970-01-01 00:12:00.678 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:12:00.678 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:12:00.678 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fd80a7820)
+1970-01-01 00:12:00.678 [INFO] [CAM] step: sns_obj=0x3fd8000220 sys_exit=0x3fd80775e0 vb_exit=0x3fd807baa0 patchI2c=0x3fd7ffc0c0 setBus=0x3fd7ffc0dc getRx=0x3fd7ffcdb4 regCb=0x3fd7ffcb12
+1970-01-01 00:12:00.678 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:12:00.678 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:12:00.678 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:12:00.679 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:12:00.679 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:12:00.681 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:12:00.682 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:12:00.682 [INFO] [CAM] step: CVI_SYS_SetVPSSModeEx(SINGLE, dev1=INPUT_ISP)
+1970-01-01 00:12:00.682 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:12:00.682 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:12:00.682 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:12:00.682 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:12:00.682 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:12:00.722 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:12:00.723 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:12:00.723 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8dbfc000) va(0x0x3fd69a5000) size(311584)
+1970-01-01 00:12:00.723 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:12:00.723 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:12:00.723 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:12:00.723 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:12:00.724 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:12:00.891 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:12:00.894 1543 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:12:00.894 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:12:00.894 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:12:00.894 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:12:00.902 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:12:00.903 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:12:00.912 [WARN] [CAM] CVI_VPSS_CreateGrp(0) dev=0 rc=0xc0068003; retrying dev=1
+1970-01-01 00:12:00.920 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003 (dev=1)
+1970-01-01 00:12:01.420 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:12:01.422 1543 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8dbfc000) va(0x0x3fd69a5000)
+1970-01-01 00:12:05.721 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #3
+1970-01-01 00:12:05.723 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:12:05.723 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:12:05.723 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fd80a7820)
+1970-01-01 00:12:05.723 [INFO] [CAM] step: sns_obj=0x3fd8000220 sys_exit=0x3fd80775e0 vb_exit=0x3fd807baa0 patchI2c=0x3fd7ffc0c0 setBus=0x3fd7ffc0dc getRx=0x3fd7ffcdb4 regCb=0x3fd7ffcb12
+1970-01-01 00:12:05.723 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:12:05.724 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:12:05.724 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:12:05.724 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:12:05.725 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:12:05.727 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:12:05.727 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:12:05.727 [INFO] [CAM] step: CVI_SYS_SetVPSSModeEx(SINGLE, dev1=INPUT_ISP)
+1970-01-01 00:12:05.727 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:12:05.727 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:12:05.727 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:12:05.727 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:12:05.727 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:12:05.768 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:12:05.768 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:12:05.768 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8dbfc000) va(0x0x3fd69a5000) size(311584)
+1970-01-01 00:12:05.769 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:12:05.769 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:12:05.769 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:12:05.769 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:12:05.769 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:12:05.936 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:12:05.939 1543 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:12:05.939 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:12:05.939 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:12:05.939 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:12:05.947 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:12:05.948 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:12:05.957 [WARN] [CAM] CVI_VPSS_CreateGrp(0) dev=0 rc=0xc0068003; retrying dev=1
+1970-01-01 00:12:05.965 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003 (dev=1)
+1970-01-01 00:12:06.466 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:12:06.467 1543 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8dbfc000) va(0x0x3fd69a5000)
+1970-01-01 00:12:15.116 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=300)
+1970-01-01 00:12:32.311 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=600)
+1970-01-01 00:12:35.747 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #4
+1970-01-01 00:12:35.750 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:12:35.750 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:12:35.750 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fd80a7820)
+1970-01-01 00:12:35.750 [INFO] [CAM] step: sns_obj=0x3fd8000220 sys_exit=0x3fd80775e0 vb_exit=0x3fd807baa0 patchI2c=0x3fd7ffc0c0 setBus=0x3fd7ffc0dc getRx=0x3fd7ffcdb4 regCb=0x3fd7ffcb12
+1970-01-01 00:12:35.750 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:12:35.750 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:12:35.750 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:12:35.751 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:12:35.751 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:12:35.754 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:12:35.754 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:12:35.754 [INFO] [CAM] step: CVI_SYS_SetVPSSModeEx(SINGLE, dev1=INPUT_ISP)
+1970-01-01 00:12:35.754 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:12:35.754 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:12:35.754 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:12:35.754 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:12:35.754 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:12:35.794 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:12:35.795 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:12:35.795 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8dbfc000) va(0x0x3fd69a5000) size(311584)
+1970-01-01 00:12:35.795 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:12:35.795 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:12:35.796 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:12:35.796 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:12:35.796 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:12:35.963 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:12:35.966 1543 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:12:35.966 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:12:35.966 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:12:35.966 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:12:35.974 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:12:35.975 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:12:35.983 [WARN] [CAM] CVI_VPSS_CreateGrp(0) dev=0 rc=0xc0068003; retrying dev=1
+1970-01-01 00:12:35.992 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003 (dev=1)
+1970-01-01 00:12:36.492 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:12:36.493 1543 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8dbfc000) va(0x0x3fd69a5000)
+1970-01-01 00:12:50.146 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=900)
+1970-01-01 00:13:05.786 [INFO] [VPSS] VPSS group not created (rc=0xc0068005); attempting camera self-init #5
+1970-01-01 00:13:05.788 [INFO] [CAM] Starting self-init camera pipeline: sensor=ov5647 i2c=2:0x36 lanes=[2,0,3,-1,-1] mclk=0 sns=1920x1080@30 out=640x480 fmt=NV21
+1970-01-01 00:13:05.788 [INFO] [CAM] step: dlopen libsns_ov5647.so
+1970-01-01 00:13:05.788 [INFO] [CAM] step: dlsym stSnsOv5647_Obj (sns_so=0x3fd80a7820)
+1970-01-01 00:13:05.789 [INFO] [CAM] step: sns_obj=0x3fd8000220 sys_exit=0x3fd80775e0 vb_exit=0x3fd807baa0 patchI2c=0x3fd7ffc0c0 setBus=0x3fd7ffc0dc getRx=0x3fd7ffcdb4 regCb=0x3fd7ffcb12
+1970-01-01 00:13:05.789 [INFO] [CAM] step: CVI_SYS_Exit
+1970-01-01 00:13:05.789 [INFO] [CAM] step: CVI_VB_Exit
+1970-01-01 00:13:05.789 [INFO] [CAM] step: CVI_VB_SetConfig
+1970-01-01 00:13:05.789 [INFO] [CAM] step: CVI_VB_Init
+1970-01-01 00:13:05.790 [INFO] [CAM] step: CVI_SYS_Init
+1970-01-01 00:13:05.791 [INFO] [CAM] step: CVI_SYS_SetVPSSMode(SINGLE)
+1970-01-01 00:13:05.791 [INFO] [CAM] step: CVI_SYS_SetVIVPSSMode
+1970-01-01 00:13:05.792 [INFO] [CAM] step: CVI_SYS_SetVPSSModeEx(SINGLE, dev1=INPUT_ISP)
+1970-01-01 00:13:05.792 [INFO] [CAM] step: sns pfnPatchI2cAddr(0x36)
+1970-01-01 00:13:05.792 [INFO] [CAM] step: sns pfnSetBusInfo(bus=2)
+1970-01-01 00:13:05.792 [INFO] [CAM] step: sns pfnGetRxAttr
+1970-01-01 00:13:05.792 [WARN] [CAM] sns pfnGetRxAttr rc=0xc00e8006 (using defaults)
+1970-01-01 00:13:05.792 [INFO] [CAM] step: MIPI reset/attr/clk/unreset
+1970-01-01 00:13:05.833 [INFO] [CAM] step: CVI_VI_SetDevAttr/EnableDev/BindPipe
+1970-01-01 00:13:05.833 [INFO] [CAM] step: CVI_VI_CreatePipe/StartPipe
+1970-01-01 00:13:05.833 [INFO] [CAM] step: sns pfnRegisterCallback
+ISP Vipipe(0) Allocate pa(0x8dbfc000) va(0x0x3fd69a5000) size(311584)
+1970-01-01 00:13:05.834 [INFO] [CAM] step: CVI_AE_Register
+1970-01-01 00:13:05.834 [INFO] [CAM] step: CVI_AWB_Register
+1970-01-01 00:13:05.834 [INFO] [CAM] step: CVI_ISP_MemInit
+1970-01-01 00:13:05.834 [INFO] [CAM] step: CVI_ISP_SetPubAttr
+1970-01-01 00:13:05.834 [INFO] [CAM] step: CVI_ISP_Init
+awbInit ver 6.9@2021500
+0 R:1400 B:3100 CT:2850
+1 R:1500 B:2500 CT:3900
+2 R:2300 B:1600 CT:6500
+Golden 1024 1024 1024
+WB Quadratic:0
+isWdr:0
+ViPipe:0,===OV5647 1080P 30fps 10bit LINE Init OK!
+1970-01-01 00:13:06.002 [INFO] [CAM] step: load_optional_isp_bin(/mnt/cfg/param/ov_ov5647_sdr.bin)
+19700101 00:13:06.004 1543 E isp AF_SetAttr:558 pstFocusMpiAttr is NULL
+1970-01-01 00:13:06.004 [INFO] [CAM] Loaded ISP tuning bin /mnt/cfg/param/ov_ov5647_sdr.bin (229600 bytes)
+1970-01-01 00:13:06.004 [INFO] [CAM] step: pthread ISP_Run
+1970-01-01 00:13:06.004 [INFO] [CAM] step: CVI_VI_SetChnAttr/EnableChn
+1970-01-01 00:13:06.012 [INFO] [CAM] ISP thread started (pipe=0)
+1970-01-01 00:13:06.014 [INFO] [CAM] step: CVI_VPSS_CreateGrp/SetChn/EnableChn/StartGrp
+1970-01-01 00:13:06.022 [WARN] [CAM] CVI_VPSS_CreateGrp(0) dev=0 rc=0xc0068003; retrying dev=1
+1970-01-01 00:13:06.031 [ERROR] [CAM] CVI_VPSS_CreateGrp(0) failed rc=0xc0068003 (dev=1)
+1970-01-01 00:13:06.531 [INFO] [CAM] ISP thread exited (pipe=0 rc=0x0)
+19700101 00:13:06.532 1543 E isp isp_3aLib_exit:621 type 2 registered af lib can't init
+ISP Vipipe(0) Free pa(0x8dbfc000) va(0x0x3fd69a5000)
+1970-01-01 00:13:07.956 [WARN] [VPSS] Waiting for VPSS frame (grp=0 chn=0 rc=0xc0068005 VPSS_UNEXIST count=1200)
+[root@reCamera]/tmp/chicksight-backend#
