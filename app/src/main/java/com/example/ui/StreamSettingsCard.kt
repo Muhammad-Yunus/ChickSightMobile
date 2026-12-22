@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Videocam
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,7 +90,11 @@ import com.example.ui.theme.ControlCornerShape
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.util.ChickSightLogger
 import com.example.util.LogLevel
+import com.example.util.NetworkProbe
+import com.example.util.TcpProbeResult
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun StreamSettingsCard(
@@ -110,6 +117,9 @@ fun StreamSettingsCard(
     var boxScaleMode by remember { mutableStateOf(streamSettings.boxScaleMode) }
     var showCreds by remember { mutableStateOf(streamSettings.mqttUsername.isNotBlank()) }
     var showPassword by remember { mutableStateOf(false) }
+    var probing by remember { mutableStateOf(false) }
+    var probeResults by remember { mutableStateOf<List<TcpProbeResult>>(emptyList()) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(streamSettings) {
         if (!dirty) {
@@ -166,7 +176,7 @@ fun StreamSettingsCard(
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Text(
-                            text = "reCamera-OS 0.2.7 · H264 1080p @ 30fps",
+                            text = "reCamera 0.2.7 · H264 30fps",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -233,6 +243,114 @@ fun StreamSettingsCard(
                             isError = mqttStatus.status == MqttConnectionStatus.ERROR,
                             modifier = Modifier.weight(1f),
                         )
+                    }
+                }
+
+                // 1-tap TCP port diagnostic probe for RTSP (:554) and MQTT (:1883)
+                OutlinedButton(
+                    onClick = {
+                        if (probing) return@OutlinedButton
+                        probing = true
+                        probeResults = emptyList()
+                        scope.launch {
+                            try {
+                                val rtspTarget = NetworkProbe.parseRtspHostPort(rtspUrl)
+                                val parsedPort = mqttPortText.toIntOrNull()?.coerceIn(1, 65535)
+                                    ?: StreamSettings.DEFAULT_MQTT_PORT
+                                val (mHost, mPort) = NetworkProbe.sanitizeMqttHostPort(mqttHost, parsedPort)
+
+                                val rtspDeferred = rtspTarget?.let { (h, p) ->
+                                    async { NetworkProbe.probeTcp("RTSP", h, p) }
+                                }
+                                val mqttDeferred = if (mode == StreamSourceMode.RTSP_MQTT && mHost.isNotBlank()) {
+                                    async { NetworkProbe.probeTcp("MQTT", mHost, mPort) }
+                                } else {
+                                    null
+                                }
+                                val results = listOfNotNull(rtspDeferred?.await(), mqttDeferred?.await())
+                                probeResults = results
+                                results.forEach { res ->
+                                    val msg = "${res.label} ${res.host}:${res.port} -> ${res.detail}"
+                                    if (res.reachable) {
+                                        ChickSightLogger.i(ChickSightLogger.TAG_PERF, "Probe OK: $msg")
+                                    } else {
+                                        ChickSightLogger.w(ChickSightLogger.TAG_PERF, "Probe FAIL: $msg")
+                                    }
+                                }
+                            } finally {
+                                probing = false
+                            }
+                        }
+                    },
+                    enabled = !probing,
+                    shape = ControlCornerShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("network_probe_button"),
+                ) {
+                    if (probing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = CanaryGoldDark,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.NetworkCheck,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (probing) {
+                            stringResource(R.string.probe_ports_running)
+                        } else {
+                            stringResource(R.string.probe_ports_button)
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+
+                if (probeResults.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        probeResults.forEach { res ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (res.reachable) {
+                                    ChuteLime.copy(alpha = 0.14f)
+                                } else {
+                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = if (res.reachable) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = if (res.reachable) CanaryGoldDark else MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = "${res.label} (${res.host}:${res.port}): ${res.detail}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 10.sp,
+                                        ),
+                                        color = if (res.reachable) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -375,6 +493,46 @@ fun StreamSettingsCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+
+                    // Surface exact RTSP error cause instead of hiding behind generic "RTSP Error" chip
+                    if (!rtspStatus.errorMessage.isNullOrBlank() && rtspStatus.status != RtspPlaybackStatus.PLAYING) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("rtsp_error_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = rtspStatus.errorMessage,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 11.sp,
+                                        ),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.rtsp_error_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

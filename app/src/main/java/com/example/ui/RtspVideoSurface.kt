@@ -30,11 +30,16 @@ import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.R
+import com.example.data.RtspSdpSanitizingProxy
 import com.example.model.RtspPlaybackStatus
 import com.example.model.RtspStatusState
+import androidx.compose.runtime.rememberCoroutineScope
 import com.example.util.ChickSightLogger
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -57,6 +62,11 @@ fun RtspVideoSurface(
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnStatus by rememberUpdatedState(onStatusChange)
     var reconnectCount by remember { mutableIntStateOf(0) }
+    var activeTcp by remember(rtspUrl, forceRtpTcp, reloadNonce) { mutableIntStateOf(if (forceRtpTcp) 1 else 0) }
+    var triedFallback by remember(rtspUrl, forceRtpTcp, reloadNonce) { mutableIntStateOf(0) }
+    var lastPersistentError by remember(rtspUrl, forceRtpTcp, reloadNonce) { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val sdpProxy = remember { RtspSdpSanitizingProxy() }
+    val uiScope = rememberCoroutineScope()
 
     val player = remember {
         val renderersFactory = DefaultRenderersFactory(context)
@@ -65,10 +75,10 @@ fun RtspVideoSurface(
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 200,
-                /* maxBufferMs = */ 800,
-                /* bufferForPlaybackMs = */ 100,
-                /* bufferForPlaybackAfterRebufferMs = */ 200,
+                /* minBufferMs = */ 250,
+                /* maxBufferMs = */ 1500,
+                /* bufferForPlaybackMs = */ 150,
+                /* bufferForPlaybackAfterRebufferMs = */ 250,
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -90,29 +100,52 @@ fun RtspVideoSurface(
     fun redactRtspUrl(url: String): String =
         url.replace(Regex("://([^:@/]+):([^@/]+)@"), "://$1:***@")
 
+    fun formatPlaybackError(error: PlaybackException, tcpUsed: Boolean): String {
+        val transportTag = if (tcpUsed) "TCP" else "UDP"
+        val baseCode = error.errorCodeName
+            .replace("ERROR_CODE_", "")
+            .replace("_", " ")
+            .lowercase()
+            .replaceFirstChar { it.uppercase() }
+
+        val causes = mutableListOf<String>()
+        var cur: Throwable? = error.cause
+        var depth = 0
+        while (cur != null && depth < 3) {
+            val m = cur.message?.trim()
+            if (!m.isNullOrEmpty() && causes.none { it.contains(m) }) {
+                causes.add(m.take(90))
+            } else if (causes.isEmpty()) {
+                causes.add(cur::class.java.simpleName)
+            }
+            cur = cur.cause
+            depth++
+        }
+        val detail = causes.firstOrNull().orEmpty()
+        return if (detail.isNotEmpty()) {
+            "[$transportTag] $baseCode: $detail"
+        } else {
+            "[$transportTag] $baseCode"
+        }
+    }
+
+    fun normalizeRtspUrl(raw: String): String {
+        return raw.trim().replace(Regex("\\s+"), "")
+    }
+
     fun buildAndStartSource(targetUrl: String, tcp: Boolean, reason: String) {
-        val clean = targetUrl.trim()
+        val clean = normalizeRtspUrl(targetUrl)
         if (clean.isEmpty()) {
             player.stop()
             player.clearMediaItems()
+            lastPersistentError = null
             currentOnStatus(RtspStatusState(status = RtspPlaybackStatus.IDLE))
             return
         }
-        ChickSightLogger.i(
-            ChickSightLogger.TAG_RTSP,
-            "Opening RTSP ($reason, tcp=$tcp): ${redactRtspUrl(clean)}",
-        )
-        try {
-            val mediaSource = RtspMediaSource.Factory()
-                .setForceUseRtpTcp(tcp)
-                .setTimeoutMs(6_000L)
-                .createMediaSource(MediaItem.fromUri(clean))
-            player.setMediaSource(mediaSource)
-            player.prepare()
-            player.playWhenReady = true
-        } catch (e: Exception) {
-            val msg = e.message?.take(100) ?: "Alamat RTSP tidak valid"
-            ChickSightLogger.e(ChickSightLogger.TAG_RTSP, "Failed to create RTSP source", e)
+        if (!clean.startsWith("rtsp://", ignoreCase = true) && !clean.startsWith("rtsps://", ignoreCase = true)) {
+            val msg = "URL RTSP harus diawali rtsp://"
+            lastPersistentError = msg
+            ChickSightLogger.e(ChickSightLogger.TAG_RTSP, "$msg (input=${redactRtspUrl(clean)})")
             currentOnStatus(
                 RtspStatusState(
                     status = RtspPlaybackStatus.ERROR,
@@ -120,14 +153,50 @@ fun RtspVideoSurface(
                     errorMessage = msg,
                 )
             )
+            return
         }
+
+        val openBlock: suspend () -> Unit = {
+            val playbackUri = if (tcp && clean.startsWith("rtsp://", ignoreCase = true)) {
+                withContext(Dispatchers.IO) { sdpProxy.prepareUrl(clean) }
+            } else {
+                clean
+            }
+            ChickSightLogger.i(
+                ChickSightLogger.TAG_RTSP,
+                "Opening RTSP ($reason, tcp=$tcp, proxy=${playbackUri != clean}): ${redactRtspUrl(clean)}",
+            )
+            try {
+                val mediaSource = RtspMediaSource.Factory()
+                    .setForceUseRtpTcp(tcp)
+                    .setTimeoutMs(10_000L)
+                    .setDebugLoggingEnabled(true)
+                    .createMediaSource(MediaItem.fromUri(playbackUri))
+                player.setMediaSource(mediaSource)
+                player.prepare()
+                player.playWhenReady = true
+            } catch (e: Exception) {
+                val msg = "[${if (tcp) "TCP" else "UDP"}] ${e.message?.take(100) ?: "Alamat RTSP tidak valid"}"
+                lastPersistentError = msg
+                ChickSightLogger.e(ChickSightLogger.TAG_RTSP, "Failed to create RTSP source", e)
+                currentOnStatus(
+                    RtspStatusState(
+                        status = RtspPlaybackStatus.ERROR,
+                        reconnectCount = reconnectCount,
+                        errorMessage = msg,
+                    )
+                )
+            }
+        }
+        uiScope.launch { openBlock() }
     }
 
     LaunchedEffect(rtspUrl, forceRtpTcp, reloadNonce) {
-        val clean = rtspUrl.trim()
+        val clean = normalizeRtspUrl(rtspUrl)
         if (clean.isEmpty()) {
             player.stop()
             player.clearMediaItems()
+            lastPersistentError = null
             currentOnStatus(RtspStatusState(status = RtspPlaybackStatus.IDLE))
             return@LaunchedEffect
         }
@@ -135,6 +204,7 @@ fun RtspVideoSurface(
             RtspStatusState(
                 status = RtspPlaybackStatus.BUFFERING,
                 reconnectCount = reconnectCount,
+                errorMessage = null,
             )
         )
         buildAndStartSource(clean, forceRtpTcp, reason = if (reloadNonce > 0) "manual_reload" else "initial")
@@ -172,30 +242,35 @@ fun RtspVideoSurface(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
                     Player.STATE_IDLE -> {
-                        if (rtspUrl.isBlank()) {
+                        if (normalizeRtspUrl(rtspUrl).isEmpty()) {
                             lastStatus = RtspPlaybackStatus.IDLE
                             lastError = null
+                            lastPersistentError = null
                         }
                     }
                     Player.STATE_BUFFERING -> {
                         lastStatus = RtspPlaybackStatus.BUFFERING
-                        lastError = null
-                        ChickSightLogger.d(ChickSightLogger.TAG_RTSP, "State -> BUFFERING")
+                        // Keep previous error hint visible while reconnecting so user can actually read why it failed
+                        lastError = lastPersistentError
+                        ChickSightLogger.d(ChickSightLogger.TAG_RTSP, "State -> BUFFERING (tcp=${activeTcp == 1})")
                     }
                     Player.STATE_READY -> {
                         lastStatus = RtspPlaybackStatus.PLAYING
                         lastError = null
+                        lastPersistentError = null
+                        triedFallback = 0
                         ChickSightLogger.i(
                             ChickSightLogger.TAG_RTSP,
-                            "State -> READY (${lastWidth}x${lastHeight}, sar=$lastSar)",
+                            "State -> READY (${lastWidth}x${lastHeight}, sar=$lastSar, tcp=${activeTcp == 1})",
                         )
                     }
                     Player.STATE_ENDED -> {
                         lastStatus = RtspPlaybackStatus.BUFFERING
                         ChickSightLogger.w(ChickSightLogger.TAG_RTSP, "Live RTSP signaled ENDED — reconnecting")
-                        if (rtspUrl.isNotBlank()) {
+                        val clean = normalizeRtspUrl(rtspUrl)
+                        if (clean.isNotEmpty()) {
                             reconnectCount++
-                            buildAndStartSource(rtspUrl, forceRtpTcp, reason = "eos_recover")
+                            buildAndStartSource(clean, activeTcp == 1, reason = "eos_recover")
                         }
                     }
                 }
@@ -205,7 +280,7 @@ fun RtspVideoSurface(
             override fun onRenderedFirstFrame() {
                 ChickSightLogger.i(
                     ChickSightLogger.TAG_RTSP,
-                    "First frame rendered (${lastWidth}x${lastHeight}, tcp=$forceRtpTcp)",
+                    "First frame rendered (${lastWidth}x${lastHeight}, tcp=${activeTcp == 1})",
                 )
             }
 
@@ -230,17 +305,15 @@ fun RtspVideoSurface(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val tcpUsed = activeTcp == 1
+                val readable = formatPlaybackError(error, tcpUsed)
                 lastStatus = RtspPlaybackStatus.ERROR
                 lastFps = 0
-                val readable = error.errorCodeName
-                    .replace("ERROR_CODE_", "")
-                    .replace("_", " ")
-                    .lowercase()
-                    .replaceFirstChar { it.uppercase() }
                 lastError = readable
+                lastPersistentError = readable
                 ChickSightLogger.e(
                     ChickSightLogger.TAG_RTSP,
-                    "Playback error: ${error.errorCodeName} (${error.cause?.message ?: error.message})",
+                    "Playback error: $readable | raw=${error.errorCodeName} (${error.cause?.message ?: error.message})",
                 )
                 emit()
             }
@@ -253,19 +326,19 @@ fun RtspVideoSurface(
     }
 
     // Performance monitor & active watchdog (recovers from error, stuck BUFFERING, or frozen 0fps)
-    LaunchedEffect(player, rtspUrl, forceRtpTcp) {
+    LaunchedEffect(player, rtspUrl, forceRtpTcp, reloadNonce) {
         var prevRendered = -1
         var prevTimeMs = System.currentTimeMillis()
         var errorTicks = 0
         var bufferingTicks = 0
         var zeroFpsTicks = 0
-        var retryBackoffSec = 2
+        var retryBackoffSec = 3
         var lastPerfLogMs = 0L
 
         while (isActive) {
             delay(1000L)
             val isForeground = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-            val clean = rtspUrl.trim()
+            val clean = normalizeRtspUrl(rtspUrl)
             if (clean.isEmpty() || !isForeground) {
                 errorTicks = 0
                 bufferingTicks = 0
@@ -288,43 +361,79 @@ fun RtspVideoSurface(
             prevRendered = rendered
             prevTimeMs = nowMs
 
-            // Watchdog 1: Explicit player error
-            if (player.playerError != null) {
+            // Watchdog 1: Explicit player error (with automatic TCP <-> UDP fallback!)
+            val currentErr = player.playerError
+            if (currentErr != null) {
                 errorTicks++
                 bufferingTicks = 0
                 zeroFpsTicks = 0
                 if (errorTicks >= retryBackoffSec) {
                     errorTicks = 0
                     reconnectCount++
+                    val errText = currentErr.cause?.message.orEmpty()
+                    val isTransportError = errText.contains("461") ||
+                        errText.contains("Unsupported", ignoreCase = true) ||
+                        errText.contains("SETUP", ignoreCase = true) ||
+                        errText.contains("453")
+                    val nextTcp = if (isTransportError) {
+                        val flipped = if (activeTcp == 1) 0 else 1
+                        triedFallback = 1
+                        activeTcp = flipped
+                        flipped == 1
+                    } else if (errText.contains("Malformed SDP", ignoreCase = true)) {
+                        // Keep TCP enabled so the SDP-sanitizing loopback proxy always fixes malformed SDP lines
+                        activeTcp = 1
+                        true
+                    } else if (triedFallback == 0) {
+                        val flipped = if (activeTcp == 1) 0 else 1
+                        triedFallback = 1
+                        activeTcp = flipped
+                        flipped == 1
+                    } else {
+                        // Return to user's preferred transport on next cycle
+                        triedFallback = 0
+                        activeTcp = if (forceRtpTcp) 1 else 0
+                        forceRtpTcp
+                    }
                     ChickSightLogger.w(
                         ChickSightLogger.TAG_RTSP,
-                        "Watchdog retry #$reconnectCount after error (backoff=${retryBackoffSec}s)",
+                        "Watchdog retry #$reconnectCount (tcp=$nextTcp, backoff=${retryBackoffSec}s)",
                     )
-                    retryBackoffSec = (retryBackoffSec * 2).coerceAtMost(10)
-                    buildAndStartSource(clean, forceRtpTcp, reason = "error_watchdog")
+                    retryBackoffSec = (retryBackoffSec * 2).coerceAtMost(12)
+                    buildAndStartSource(clean, nextTcp, reason = "error_watchdog")
                 }
                 continue
             }
             errorTicks = 0
 
-            // Watchdog 2: Stuck buffering >= 8s
+            // Watchdog 2: Stuck buffering >= 10s (also try TCP <-> UDP fallback)
             if (state == Player.STATE_BUFFERING) {
                 bufferingTicks++
                 zeroFpsTicks = 0
                 if (bufferingTicks >= STUCK_BUFFERING_TIMEOUT_SEC) {
                     bufferingTicks = 0
                     reconnectCount++
+                    val nextTcp = if (triedFallback == 0) {
+                        val flipped = if (activeTcp == 1) 0 else 1
+                        triedFallback = 1
+                        activeTcp = flipped
+                        flipped == 1
+                    } else {
+                        triedFallback = 0
+                        activeTcp = if (forceRtpTcp) 1 else 0
+                        forceRtpTcp
+                    }
                     ChickSightLogger.w(
                         ChickSightLogger.TAG_RTSP,
-                        "Watchdog retry #$reconnectCount: stuck BUFFERING >= ${STUCK_BUFFERING_TIMEOUT_SEC}s",
+                        "Watchdog retry #$reconnectCount: stuck BUFFERING >= ${STUCK_BUFFERING_TIMEOUT_SEC}s (switching tcp=$nextTcp)",
                     )
-                    buildAndStartSource(clean, forceRtpTcp, reason = "buffering_watchdog")
+                    buildAndStartSource(clean, nextTcp, reason = "buffering_watchdog")
                 }
                 continue
             }
             bufferingTicks = 0
 
-            // Watchdog 3: READY state but frozen at 0fps >= 8s
+            // Watchdog 3: READY state but frozen at 0fps >= 10s
             if (state == Player.STATE_READY) {
                 if (measuredFps == 0) {
                     zeroFpsTicks++
@@ -335,12 +444,12 @@ fun RtspVideoSurface(
                             ChickSightLogger.TAG_RTSP,
                             "Watchdog retry #$reconnectCount: video frozen 0fps >= ${FROZEN_VIDEO_TIMEOUT_SEC}s",
                         )
-                        buildAndStartSource(clean, forceRtpTcp, reason = "frozen_watchdog")
+                        buildAndStartSource(clean, activeTcp == 1, reason = "frozen_watchdog")
                         continue
                     }
                 } else {
                     zeroFpsTicks = 0
-                    retryBackoffSec = 2
+                    retryBackoffSec = 3
                 }
 
                 val vs = player.videoSize
@@ -367,7 +476,7 @@ fun RtspVideoSurface(
                     lastPerfLogMs = nowMs
                     ChickSightLogger.d(
                         ChickSightLogger.TAG_PERF,
-                        "RTSP ${vs.width}x${vs.height} fps=$measuredFps dropped=$dropped retries=$reconnectCount",
+                        "RTSP ${vs.width}x${vs.height} tcp=${activeTcp == 1} fps=$measuredFps dropped=$dropped retries=$reconnectCount",
                     )
                 }
             }
@@ -384,12 +493,12 @@ fun RtspVideoSurface(
                     player.playWhenReady = false
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    val clean = rtspUrl.trim()
+                    val clean = normalizeRtspUrl(rtspUrl)
                     if (clean.isNotEmpty()) {
                         val pauseDurationMs = if (pausedAtMs > 0L) System.currentTimeMillis() - pausedAtMs else 0L
                         if (player.playerError != null || player.playbackState == Player.STATE_IDLE || pauseDurationMs > 10_000L) {
                             reconnectCount++
-                            buildAndStartSource(clean, forceRtpTcp, reason = "resume_refresh")
+                            buildAndStartSource(clean, activeTcp == 1, reason = "resume_refresh")
                         } else {
                             player.playWhenReady = true
                         }
@@ -404,10 +513,11 @@ fun RtspVideoSurface(
         }
     }
 
-    DisposableEffect(player) {
+    DisposableEffect(player, sdpProxy) {
         onDispose {
-            ChickSightLogger.d(ChickSightLogger.TAG_RTSP, "Releasing ExoPlayer instance")
+            ChickSightLogger.d(ChickSightLogger.TAG_RTSP, "Releasing ExoPlayer instance & SDP proxy")
             player.release()
+            sdpProxy.stop()
         }
     }
 
@@ -429,6 +539,6 @@ fun RtspVideoSurface(
     )
 }
 
-private const val STUCK_BUFFERING_TIMEOUT_SEC = 8
-private const val FROZEN_VIDEO_TIMEOUT_SEC = 8
+private const val STUCK_BUFFERING_TIMEOUT_SEC = 10
+private const val FROZEN_VIDEO_TIMEOUT_SEC = 10
 private const val PERF_LOG_INTERVAL_MS = 10_000L

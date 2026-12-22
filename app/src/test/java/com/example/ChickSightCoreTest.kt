@@ -154,4 +154,32 @@ class ChickSightCoreTest {
         assertEquals("https://hatchery.local", client.normalizeUrl("https://hatchery.local///"))
         assertEquals("", client.normalizeUrl("   "))
     }
+
+    @Test
+    fun rtspSdpSanitizer_fixesEmptySessionNameAndControlUrl() {
+        val brokenSdp = listOf(
+            "v=0",
+            "o=- 0 0 IN IP4 192.168.1.113",
+            "s=",
+            "i=   ",
+            "t=0 0",
+            "m=video 0 RTP/AVP 96",
+            "a=rtpmap:96 H264/90000",
+            "a=control:rtsp://192.168.1.113:554/live/track0",
+            "",
+        ).joinToString("\r\n")
+
+        val upRegex = Regex("rtsp://192\\.168\\.1\\.113(?::554)?", RegexOption.IGNORE_CASE)
+        val (fixed, patchedCount) = com.example.data.RtspSdpSanitizingProxy.sanitizeSdp(
+            rawSdp = brokenSdp,
+            upstreamRtspRegex = upRegex,
+            proxyBase = "rtsp://127.0.0.1:45123",
+        )
+
+        assertEquals(2, patchedCount)
+        assertTrue(fixed.contains("s=reCamera\r\n"))
+        assertTrue(fixed.contains("i=stream\r\n"))
+        assertTrue(fixed.contains("a=control:rtsp://127.0.0.1:45123/live/track0\r\n"))
+        assertFalse(fixed.contains("\r\ns=\r\n"))
+    }
 }

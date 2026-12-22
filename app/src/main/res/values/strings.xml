@@ -39,7 +39,7 @@
 
     <!-- Actions & Status -->
     <string name="apply_recamera_preset">Gunakan Preset reCamera 0.2.7</string>
-    <string name="save_stream_settings">Simpan Pengaturan Stream</string>
+    <string name="save_stream_settings">Simpan Stream</string>
     <string name="stream_settings_saved">Pengaturan RTSP &amp; MQTT berhasil disimpan.</string>
     <string name="reconnect_stream">Segarkan</string>
     <string name="camera_rtsp_badge_format">RTSP %1$s · %2$dfps</string>
@@ -58,6 +58,9 @@
 
     <!-- Diagnostics & Health -->
     <string name="box_status_stale">Box stale</string>
+    <string name="rtsp_error_hint">Cek apakah port 554 terbuka, path URL (/live), user/pass, dan tidak ada VLC/ffplay lain yang sedang membuka RTSP. Player mencoba fallback TCP/UDP otomatis.</string>
+    <string name="probe_ports_button">Uji Port RTSP &amp; MQTT</string>
+    <string name="probe_ports_running">Menguji koneksi...</string>
     <string name="diag_log_title">Log Diagnostik</string>
     <string name="diag_log_empty">Belum ada log. Mulai stream RTSP/MQTT untuk melihat aktivitas.</string>
     <string name="diag_log_copy">Salin</string>
