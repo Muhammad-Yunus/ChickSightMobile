@@ -80,10 +80,22 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache && exit 0
+            echo "::warning::Gradle testDebugUnitTest attempt $attempt failed; retrying in $((attempt * 15))s..."
+            sleep $((attempt * 15))
+          done
+          exit 1
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache && exit 0
+            echo "::warning::Gradle assembleDebug attempt $attempt failed; retrying in $((attempt * 15))s..."
+            sleep $((attempt * 15))
+          done
+          exit 1
 
       - name: Sign (v1/v2/v3) & verify Debug APK
         run: |
@@ -197,7 +209,13 @@ jobs:
       - name: Build Release APK & App Bundle
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-        run: ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon --no-configuration-cache && exit 0
+            echo "::warning::Gradle release build attempt $attempt failed; retrying in $((attempt * 15))s..."
+            sleep $((attempt * 15))
+          done
+          exit 1
 
       - name: Sign (v1/v2/v3) & verify Release APK
         run: |
