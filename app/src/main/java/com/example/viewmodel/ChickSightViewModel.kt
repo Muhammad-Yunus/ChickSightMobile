@@ -13,10 +13,13 @@ import com.example.data.AiRepository
 import com.example.data.CameraStreamManager
 import com.example.data.ChickSightAiRepository
 import com.example.data.LocalStoreEngine
+import com.example.data.MqttClientEngine
 import com.example.data.NodeRedApiClient
+import com.example.data.StreamSettingsStore
 import com.example.data.UnauthorizedException
 import com.example.model.BackendMode
 import com.example.model.BatchStatus
+import com.example.model.BoxScaleMode
 import com.example.model.CameraConfig
 import com.example.model.ChatMessage
 import com.example.model.CoordFormat
@@ -29,23 +32,34 @@ import com.example.model.DocBatch
 import com.example.model.LineDirection
 import com.example.model.LineOrientation
 import com.example.model.LiveDetectionState
+import com.example.model.MqttConnectionStatus
+import com.example.model.MqttStatusState
 import com.example.model.NavSection
+import com.example.model.RtspPlaybackStatus
+import com.example.model.RtspStatusState
+import com.example.model.StreamSettings
+import com.example.model.StreamSourceMode
 import com.example.model.UserProfile
 import com.example.tracker.ChuteObjectTracker
 import com.example.tracker.ParsedDetectionFrame
+import com.example.tracker.TimestampBoxSyncBuffer
 import com.example.tracker.YoloParser
+import com.example.util.ChickSightLogger
 import com.example.util.DateTimeCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 data class ChickSightUiState(
     val isBooting: Boolean = true,
@@ -71,6 +85,11 @@ data class ChickSightUiState(
     val wsConnected: Boolean = false,
     val directWsConnected: Boolean = false,
     val directWsError: String? = null,
+    val streamSettings: StreamSettings = StreamSettings(),
+    val mqttStatus: MqttStatusState = MqttStatusState(),
+    val rtspStatus: RtspStatusState = RtspStatusState(),
+    val rtspReloadNonce: Long = 0L,
+    val clockSkewMs: Long = 0L,
     val savingSnapshot: Boolean = false,
     // Auth & server setup UI
     val authSubmitting: Boolean = false,
@@ -97,9 +116,12 @@ data class ChickSightUiState(
 class ChickSightViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = application.getSharedPreferences("chicksight_prefs", Context.MODE_PRIVATE)
+    private val streamSettingsStore = StreamSettingsStore(application)
     private val localStore = LocalStoreEngine(application)
     private val nodeRedClient = NodeRedApiClient()
     private val streamManager = CameraStreamManager(nodeRedClient.okHttpClient, nodeRedClient)
+    private val mqttEngine = MqttClientEngine()
+    private val boxSyncBuffer = TimestampBoxSyncBuffer()
     private val aiRepository: AiRepository = ChickSightAiRepository(nodeRedClient)
     private val tracker = ChuteObjectTracker()
 
@@ -107,11 +129,24 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
     private val frameDispatcher = Dispatchers.Default.limitedParallelism(1)
 
     private val trackingLock = Any()
+    private val mqttRateLock = Any()
+    private val mqttMsgTimestamps = ArrayDeque<Long>(64)
     private val sessionEpoch = AtomicLong(0L)
     private val refreshSeq = AtomicLong(0L)
+    private val mqttParseErrors = AtomicLong(0L)
+    private val lastMqttRxEpochMs = AtomicLong(0L)
+    @Volatile
+    private var lastParseErrorLogMs: Long = 0L
+    private var lastLoggedVideoDim: String = ""
     private var refreshJob: Job? = null
+    private var staleWatchdogJob: Job? = null
 
-    private val _uiState = MutableStateFlow(ChickSightUiState(darkMode = prefs.getBoolean(KEY_DARK_MODE, false)))
+    private val _uiState = MutableStateFlow(
+        ChickSightUiState(
+            darkMode = prefs.getBoolean(KEY_DARK_MODE, false),
+            streamSettings = streamSettingsStore.load(),
+        )
+    )
     val uiState: StateFlow<ChickSightUiState> = _uiState.asStateFlow()
 
     private var currentBatchId: Int? = null
@@ -120,6 +155,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
     private var lastAutoSyncMs: Long = 0L
     private var lastWsUrl: String = ""
     private var lastMjpegUrl: String = ""
+    private var lastMqttKey: String = ""
 
     init {
         bootSession()
@@ -218,10 +254,21 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun resetStreamAndTrackerState() {
         streamManager.release()
+        mqttEngine.stop()
+        boxSyncBuffer.reset()
+        synchronized(mqttRateLock) {
+            mqttMsgTimestamps.clear()
+        }
         refreshJob?.cancel()
         refreshJob = null
+        staleWatchdogJob?.cancel()
+        staleWatchdogJob = null
+        mqttParseErrors.set(0L)
+        lastMqttRxEpochMs.set(0L)
+        lastLoggedVideoDim = ""
         lastWsUrl = ""
         lastMjpegUrl = ""
+        lastMqttKey = ""
         synchronized(trackingLock) {
             tracker.reset()
             currentBatchId = null
@@ -256,6 +303,9 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                 wsConnected = false,
                 directWsConnected = false,
                 directWsError = null,
+                mqttStatus = MqttStatusState(),
+                rtspStatus = RtspStatusState(),
+                clockSkewMs = 0L,
                 savingSnapshot = false,
                 discoveredCameras = emptyList(),
                 hasScannedCameras = false,
@@ -600,15 +650,29 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
 
                 when (msg.optString("type")) {
                     "detection:frame" -> {
-                        if (!_uiState.value.directWsConnected) {
+                        val s = _uiState.value
+                        val settings = s.streamSettings
+                        val allowWsRelay = when (settings.sourceMode) {
+                            StreamSourceMode.RTSP_WS -> true
+                            StreamSourceMode.RTSP_MQTT -> s.mqttStatus.status != MqttConnectionStatus.CONNECTED
+                            StreamSourceMode.WS_LEGACY -> !s.directWsConnected
+                        }
+                        if (allowWsRelay) {
                             val frameObj = msg.optJSONObject("frame") ?: return@startNodeRedLiveWs
-                            val cfg = _uiState.value.dashboard?.cameraConfig ?: return@startNodeRedLiveWs
+                            val cfg = s.dashboard?.cameraConfig ?: return@startNodeRedLiveWs
+                            val videoW = (s.rtspStatus.videoWidth * s.rtspStatus.pixelWidthHeightRatio)
+                                .roundToInt()
+                                .takeIf { it > 0 } ?: 1920
+                            val videoH = s.rtspStatus.videoHeight.takeIf { it > 0 } ?: 1080
                             val parsed = YoloParser.parseRecameraPayload(
                                 root = frameObj,
                                 confidenceThreshold = cfg.confidenceThreshold,
                                 coordFormat = cfg.coordFormat,
+                                boxScaleMode = if (settings.isRtspEnabled) settings.boxScaleMode else BoxScaleMode.STRETCH,
+                                videoWidth = videoW,
+                                videoHeight = videoH,
                             ) ?: return@startNodeRedLiveWs
-                            enqueueParsedLiveFrame(parsed, source = msg.optString("source", "recamera_ws"), expectedEpoch = expectedEpoch)
+                            enqueueParsedLiveFrame(parsed, source = msg.optString("source", "nodered_ws"), expectedEpoch = expectedEpoch)
                         }
                     }
                     "alert:new" -> {
@@ -630,16 +694,132 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun ensureCameraConnections(cfg: CameraConfig, forceReconnect: Boolean = false) {
-        val nextWsUrl = cfg.wsUrl.trim()
+        val settings = _uiState.value.streamSettings
+
+        // 1. MQTT Box Stream (active in RTSP_MQTT mode)
+        val mqttKey = if (settings.isMqttEnabled) {
+            "${settings.mqttHost}:${settings.mqttPort}:${settings.mqttTopic}:${settings.mqttUsername}:${settings.mqttPassword.hashCode()}"
+        } else {
+            ""
+        }
+        if (forceReconnect || mqttKey != lastMqttKey) {
+            lastMqttKey = mqttKey
+            synchronized(mqttRateLock) {
+                mqttMsgTimestamps.clear()
+            }
+            boxSyncBuffer.reset()
+            mqttParseErrors.set(0L)
+            lastMqttRxEpochMs.set(0L)
+            staleWatchdogJob?.cancel()
+            staleWatchdogJob = null
+            if (!settings.isMqttEnabled) {
+                mqttEngine.stop()
+                _uiState.update { it.copy(mqttStatus = MqttStatusState(), clockSkewMs = 0L) }
+            } else {
+                val expectedEpoch = sessionEpoch.get()
+                startStaleBoxWatchdog(expectedEpoch)
+                mqttEngine.start(
+                    scope = viewModelScope,
+                    host = settings.mqttHost,
+                    port = settings.mqttPort,
+                    topic = settings.mqttTopic,
+                    username = settings.mqttUsername,
+                    password = settings.mqttPassword,
+                    onStatus = { status, err, refused, reconnectCount ->
+                        if (sessionEpoch.get() == expectedEpoch) {
+                            val counters = mqttEngine.snapshotCounters()
+                            _uiState.update { prev ->
+                                prev.copy(
+                                    mqttStatus = prev.mqttStatus.copy(
+                                        status = status,
+                                        errorMessage = err,
+                                        isConnectionRefused = refused,
+                                        reconnectCount = reconnectCount,
+                                        totalMessages = counters.totalMessages,
+                                        droppedMessages = counters.droppedMessages,
+                                        parseErrors = mqttParseErrors.get(),
+                                        messagesPerSec = if (status == MqttConnectionStatus.CONNECTED) prev.mqttStatus.messagesPerSec else 0.0,
+                                        isStale = if (status == MqttConnectionStatus.CONNECTED) prev.mqttStatus.isStale else false,
+                                    )
+                                )
+                            }
+                        }
+                    },
+                    onMessage = { _, payload, receivedEpochMs, isRetained ->
+                        if (sessionEpoch.get() != expectedEpoch) return@start
+                        if (isRetained) {
+                            ChickSightLogger.d(
+                                ChickSightLogger.TAG_MQTT,
+                                "Ignored retained MQTT payload (${payload.length} bytes) to prevent ghost boxes",
+                            )
+                            return@start
+                        }
+                        lastMqttRxEpochMs.set(receivedEpochMs)
+                        val rate = recordMqttMessageRate()
+                        val state = _uiState.value
+                        val activeCfg = state.dashboard?.cameraConfig ?: return@start
+                        val videoW = (state.rtspStatus.videoWidth * state.rtspStatus.pixelWidthHeightRatio)
+                            .roundToInt()
+                            .takeIf { it > 0 } ?: 1920
+                        val videoH = state.rtspStatus.videoHeight.takeIf { it > 0 } ?: 1080
+                        val parsed = YoloParser.parseRecameraPayload(
+                            rawJson = payload,
+                            confidenceThreshold = activeCfg.confidenceThreshold,
+                            coordFormat = CoordFormat.CENTER,
+                            boxScaleMode = state.streamSettings.boxScaleMode,
+                            videoWidth = videoW,
+                            videoHeight = videoH,
+                        )
+                        if (parsed == null) {
+                            val errCount = mqttParseErrors.incrementAndGet()
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastParseErrorLogMs >= 5_000L) {
+                                lastParseErrorLogMs = nowMs
+                                ChickSightLogger.w(
+                                    ChickSightLogger.TAG_MQTT,
+                                    "Skipped invalid/non-detection payload (#$errCount, len=${payload.length})",
+                                )
+                                val counters = mqttEngine.snapshotCounters()
+                                _uiState.update { prev ->
+                                    if (sessionEpoch.get() != expectedEpoch) return@update prev
+                                    prev.copy(
+                                        mqttStatus = prev.mqttStatus.copy(
+                                            totalMessages = counters.totalMessages,
+                                            droppedMessages = counters.droppedMessages,
+                                            parseErrors = errCount,
+                                            messagesPerSec = rate,
+                                        )
+                                    )
+                                }
+                            }
+                            return@start
+                        }
+                        enqueueParsedLiveFrame(
+                            parsed = parsed,
+                            source = "recamera_mqtt",
+                            expectedEpoch = expectedEpoch,
+                            receivedEpochMs = receivedEpochMs,
+                            mqttRate = rate,
+                        )
+                    },
+                )
+            }
+        }
+
+        // 2. Direct legacy WS & MJPEG (active only in WS_LEGACY mode)
+        val useLegacyWs = settings.sourceMode == StreamSourceMode.WS_LEGACY
+        val nextWsUrl = if (useLegacyWs) cfg.wsUrl.trim() else ""
         if (forceReconnect || nextWsUrl != lastWsUrl) {
             lastWsUrl = nextWsUrl
-            synchronized(trackingLock) {
-                tracker.reset()
+            if (useLegacyWs) {
+                synchronized(trackingLock) {
+                    tracker.reset()
+                }
             }
             _uiState.update {
                 it.copy(
-                    liveFrame = null,
-                    liveBitmap = null,
+                    liveFrame = if (useLegacyWs) null else it.liveFrame,
+                    liveBitmap = if (useLegacyWs) null else it.liveBitmap,
                     directWsError = if (nextWsUrl.isEmpty()) null else it.directWsError,
                 )
             }
@@ -678,6 +858,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                             rawJson = rawText,
                             confidenceThreshold = activeCfg.confidenceThreshold,
                             coordFormat = activeCfg.coordFormat,
+                            boxScaleMode = BoxScaleMode.STRETCH,
                         ) ?: return@startDirectCameraStream
                         enqueueParsedLiveFrame(parsed, source = "recamera_ws", expectedEpoch = expectedEpoch)
                     },
@@ -685,7 +866,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        val nextMjpegUrl = cfg.mjpegUrl.trim()
+        val nextMjpegUrl = if (useLegacyWs) cfg.mjpegUrl.trim() else ""
         if (forceReconnect || nextMjpegUrl != lastMjpegUrl) {
             lastMjpegUrl = nextMjpegUrl
             _uiState.update { it.copy(mjpegLoaded = false, mjpegError = false, mjpegBitmap = null) }
@@ -719,14 +900,146 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private fun enqueueParsedLiveFrame(parsed: ParsedDetectionFrame, source: String, expectedEpoch: Long) {
-        viewModelScope.launch(frameDispatcher) {
-            if (expectedEpoch != sessionEpoch.get()) return@launch
-            applyParsedLiveFrame(parsed, source, expectedEpoch)
+    private fun recordMqttMessageRate(): Double = synchronized(mqttRateLock) {
+        val now = System.currentTimeMillis()
+        mqttMsgTimestamps.addLast(now)
+        val cutoff = now - 3000L
+        while (mqttMsgTimestamps.isNotEmpty() && mqttMsgTimestamps.first() < cutoff) {
+            mqttMsgTimestamps.removeFirst()
+        }
+        if (mqttMsgTimestamps.size < 2) {
+            mqttMsgTimestamps.size.toDouble()
+        } else {
+            val spanSec = ((now - mqttMsgTimestamps.first()).coerceAtLeast(250L)) / 1000.0
+            ((mqttMsgTimestamps.size / spanSec) * 10.0).toInt() / 10.0
         }
     }
 
-    private fun applyParsedLiveFrame(parsed: ParsedDetectionFrame, source: String, expectedEpoch: Long) {
+    private fun startStaleBoxWatchdog(expectedEpoch: Long) {
+        staleWatchdogJob?.cancel()
+        staleWatchdogJob = viewModelScope.launch {
+            while (isActive && sessionEpoch.get() == expectedEpoch) {
+                delay(1_000L)
+                val state = _uiState.value
+                if (state.streamSettings.sourceMode != StreamSourceMode.RTSP_MQTT) continue
+                val lastRx = lastMqttRxEpochMs.get()
+                if (lastRx <= 0L) continue
+
+                val ageMs = (System.currentTimeMillis() - lastRx).coerceAtLeast(0L)
+                val counters = mqttEngine.snapshotCounters()
+                if (ageMs >= STALE_BOX_TIMEOUT_MS) {
+                    val wasStale = state.mqttStatus.isStale
+                    if (!wasStale) {
+                        synchronized(trackingLock) {
+                            tracker.reset()
+                        }
+                        ChickSightLogger.w(
+                            ChickSightLogger.TAG_SYNC,
+                            "MQTT box stream stale (${ageMs}ms without frames) — cleared overlay boxes",
+                        )
+                    }
+                    _uiState.update { prev ->
+                        if (sessionEpoch.get() != expectedEpoch) return@update prev
+                        val clearedFrame = prev.liveFrame?.takeIf { it.boxes.isNotEmpty() }?.copy(
+                            boxes = emptyList(),
+                            totalCount = 0,
+                            inZoneCount = 0,
+                            crossedDelta = 0,
+                        ) ?: prev.liveFrame
+                        prev.copy(
+                            liveFrame = clearedFrame,
+                            mqttStatus = prev.mqttStatus.copy(
+                                isStale = true,
+                                lastMessageAgeMs = ageMs,
+                                messagesPerSec = 0.0,
+                                totalMessages = counters.totalMessages,
+                                droppedMessages = counters.droppedMessages,
+                                parseErrors = mqttParseErrors.get(),
+                                reconnectCount = counters.reconnectCount,
+                            ),
+                        )
+                    }
+                } else if (state.mqttStatus.isStale) {
+                    _uiState.update { prev ->
+                        if (sessionEpoch.get() != expectedEpoch) return@update prev
+                        prev.copy(
+                            mqttStatus = prev.mqttStatus.copy(
+                                isStale = false,
+                                lastMessageAgeMs = ageMs,
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun updateRtspStatus(status: RtspStatusState) {
+        if (status.videoWidth > 0 && status.videoHeight > 0) {
+            val dimKey = "${status.videoWidth}x${status.videoHeight}@${"%.2f".format(status.pixelWidthHeightRatio)}"
+            if (dimKey != lastLoggedVideoDim) {
+                lastLoggedVideoDim = dimKey
+                val effW = (status.videoWidth * status.pixelWidthHeightRatio).roundToInt()
+                ChickSightLogger.i(
+                    ChickSightLogger.TAG_RTSP,
+                    "Active video dimensions: ${status.videoWidth}x${status.videoHeight} (SAR=${"%.3f".format(status.pixelWidthHeightRatio)}, effW=$effW)",
+                )
+            }
+        }
+        _uiState.update { prev ->
+            if (prev.rtspStatus == status) prev else prev.copy(rtspStatus = status)
+        }
+    }
+
+    fun saveStreamSettings(settings: StreamSettings) {
+        val clean = settings.copy(
+            rtspUrl = settings.rtspUrl.trim(),
+            mqttHost = settings.mqttHost.trim(),
+            mqttPort = settings.mqttPort.coerceIn(1, 65535),
+            mqttTopic = settings.mqttTopic.trim(),
+            mqttUsername = settings.mqttUsername.trim(),
+        )
+        streamSettingsStore.save(clean)
+        synchronized(trackingLock) {
+            tracker.reset()
+        }
+        boxSyncBuffer.reset()
+        _uiState.update { prev ->
+            prev.copy(
+                streamSettings = clean,
+                rtspReloadNonce = prev.rtspReloadNonce + 1L,
+                liveFrame = null,
+                liveBitmap = if (clean.isRtspEnabled) null else prev.liveBitmap,
+                cameraStatusMsg = "Pengaturan RTSP & MQTT berhasil disimpan.",
+                cameraErrorMsg = null,
+            )
+        }
+        val cfg = _uiState.value.dashboard?.cameraConfig
+        if (cfg != null) {
+            ensureCameraConnections(cfg, forceReconnect = true)
+        }
+    }
+
+    private fun enqueueParsedLiveFrame(
+        parsed: ParsedDetectionFrame,
+        source: String,
+        expectedEpoch: Long,
+        receivedEpochMs: Long = System.currentTimeMillis(),
+        mqttRate: Double? = null,
+    ) {
+        viewModelScope.launch(frameDispatcher) {
+            if (expectedEpoch != sessionEpoch.get()) return@launch
+            applyParsedLiveFrame(parsed, source, expectedEpoch, receivedEpochMs, mqttRate)
+        }
+    }
+
+    private fun applyParsedLiveFrame(
+        parsed: ParsedDetectionFrame,
+        source: String,
+        expectedEpoch: Long,
+        receivedEpochMs: Long = System.currentTimeMillis(),
+        mqttRate: Double? = null,
+    ) {
         val activeCfg = _uiState.value.dashboard?.cameraConfig ?: return
         val direction = YoloParser.normalizeLineDirection(activeCfg.lineDirection, activeCfg.lineOrientation)
         val configuredLine = YoloParser.configToCountingLine(activeCfg)
@@ -753,7 +1066,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
             res
         }
 
-        val liveState = LiveDetectionState(
+        val liveStateRaw = LiveDetectionState(
             boxes = tracked.boxes,
             lines = listOf(configuredLine),
             lineDirection = direction,
@@ -770,7 +1083,17 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
             frameHeight = parsed.frameHeight,
             timestamp = parsed.timestamp,
             source = source,
+            sourceEpochMs = parsed.sourceEpochMs,
         )
+
+        val synced = boxSyncBuffer.push(
+            state = liveStateRaw,
+            receivedEpochMs = receivedEpochMs,
+            targetDisplayDelayMs = 100L,
+        )
+        val liveState = synced.state
+        val isMqttSource = source == "recamera_mqtt"
+        val mqttCounters = if (isMqttSource) mqttEngine.snapshotCounters() else null
 
         _uiState.update { prev ->
             if (expectedEpoch != sessionEpoch.get()) return@update prev
@@ -778,6 +1101,20 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
                 sessionCrossedCount = prev.sessionCrossedCount + tracked.newlyCrossed,
                 liveFrame = liveState,
                 liveBitmap = decodedBitmap ?: prev.liveBitmap,
+                clockSkewMs = synced.clockSkewMs,
+                mqttStatus = if (isMqttSource && mqttCounters != null) {
+                    prev.mqttStatus.copy(
+                        messagesPerSec = mqttRate ?: prev.mqttStatus.messagesPerSec,
+                        totalMessages = mqttCounters.totalMessages,
+                        droppedMessages = mqttCounters.droppedMessages,
+                        parseErrors = mqttParseErrors.get(),
+                        reconnectCount = mqttCounters.reconnectCount,
+                        isStale = false,
+                        lastMessageAgeMs = 0L,
+                    )
+                } else {
+                    prev.mqttStatus
+                },
             )
         }
 
@@ -955,6 +1292,7 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun reconnectDirectWs() {
+        _uiState.update { it.copy(rtspReloadNonce = it.rtspReloadNonce + 1L) }
         val cfg = _uiState.value.dashboard?.cameraConfig ?: return
         ensureCameraConnections(cfg, forceReconnect = true)
     }
@@ -1337,7 +1675,12 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
     override fun onCleared() {
         super.onCleared()
         sessionEpoch.incrementAndGet()
+        staleWatchdogJob?.cancel()
+        staleWatchdogJob = null
+        refreshJob?.cancel()
+        refreshJob = null
         streamManager.release()
+        mqttEngine.stop()
     }
 
     companion object {
@@ -1345,5 +1688,6 @@ class ChickSightViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_BACKEND_MODE = "chicksight_backend_mode"
         private const val KEY_NODERED_URL = "chicksight_nodered_url"
         private const val KEY_DARK_MODE = "chicksight_dark_mode"
+        private const val STALE_BOX_TIMEOUT_MS = 4_000L
     }
 }

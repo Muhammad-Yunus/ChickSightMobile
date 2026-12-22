@@ -1,3 +1,69 @@
 <resources>
     <string name="app_name">ChickSight Mobile</string>
+
+    <!-- Stream & Connection Modes -->
+    <string name="source_mode_title">Mode Stream Kamera</string>
+    <string name="source_mode_rtsp_mqtt">RTSP 30fps + MQTT</string>
+    <string name="source_mode_rtsp_ws">RTSP + WS Relay</string>
+    <string name="source_mode_ws_legacy">WebSocket Lama</string>
+
+    <!-- RTSP & MQTT Config -->
+    <string name="rtsp_section_title">Video RTSP (H264 30fps)</string>
+    <string name="rtsp_url_label">Alamat RTSP</string>
+    <string name="rtsp_url_placeholder">rtsp://admin:admin@192.168.1.113:554/live</string>
+    <string name="rtsp_tcp_label">Paksa RTP over TCP (Port 554)</string>
+    <string name="rtsp_status_playing">RTSP Aktif</string>
+    <string name="rtsp_status_buffering">Buffering RTSP...</string>
+    <string name="rtsp_status_idle">RTSP Nonaktif</string>
+    <string name="rtsp_status_error">Gagal membuka RTSP</string>
+
+    <string name="mqtt_section_title">Bounding Box MQTT</string>
+    <string name="mqtt_host_label">Host Broker MQTT</string>
+    <string name="mqtt_host_placeholder">192.168.1.113</string>
+    <string name="mqtt_port_label">Port</string>
+    <string name="mqtt_topic_label">Topik Output SSCMA</string>
+    <string name="mqtt_topic_placeholder">sscma/v0/recamera/node/out/c1d50b35660d60fa</string>
+    <string name="mqtt_user_label">Username (Opsional)</string>
+    <string name="mqtt_pass_label">Password (Opsional)</string>
+    <string name="mqtt_status_connected">MQTT Terhubung</string>
+    <string name="mqtt_status_connecting">Menghubungkan MQTT...</string>
+    <string name="mqtt_status_disconnected">MQTT Terputus</string>
+    <string name="mqtt_localhost_hint">Koneksi ditolak? Mosquitto di reCamera default bind 127.0.0.1. Buka listener 0.0.0.0 di /etc/mosquitto, pakai tunnel, atau aktifkan mode RTSP + WS Relay.</string>
+
+    <!-- Box Scaling / Coordinate Mapping -->
+    <string name="scale_mode_title">Pemetaan Koordinat Box (640×640 → Video)</string>
+    <string name="scale_mode_letterbox">Letterbox 16:9</string>
+    <string name="scale_mode_letterbox_desc">Standar YOLO/SSCMA (padY=140, area aktif 640×360)</string>
+    <string name="scale_mode_stretch">Stretch 1:1</string>
+    <string name="scale_mode_stretch_desc">Skala langsung (cx/640, cy/640)</string>
+
+    <!-- Actions & Status -->
+    <string name="apply_recamera_preset">Gunakan Preset reCamera 0.2.7</string>
+    <string name="save_stream_settings">Simpan Pengaturan Stream</string>
+    <string name="stream_settings_saved">Pengaturan RTSP &amp; MQTT berhasil disimpan.</string>
+    <string name="reconnect_stream">Segarkan</string>
+    <string name="camera_rtsp_badge_format">RTSP %1$s · %2$dfps</string>
+    <string name="camera_box_badge_format">Box %1$.1ffps · %2$.0fms</string>
+    <string name="camera_no_rtsp_video">RTSP belum dikonfigurasi · ketuk Kamera untuk mengatur.</string>
+    <string name="camera_sync_skew_hint">Clock skew: %1$dms (auto-sync aktif)</string>
+    <string name="camera_sync_aligned">Sync OK (%1$dms)</string>
+    <string name="cd_rtsp_video">Aliran video RTSP langsung dari reCamera</string>
+    <string name="cd_snapshot">Simpan Snapshot</string>
+    <string name="cd_camera_settings">Pengaturan Kamera</string>
+    <string name="cd_reset_counter">Reset Hitungan</string>
+    <string name="cd_expand_overlay">Perbesar overlay</string>
+    <string name="cd_collapse_overlay">Perkecil overlay</string>
+    <string name="cd_toggle_password">Tampilkan atau sembunyikan kata sandi</string>
+    <string name="show_optional_creds">Kredensial MQTT (Opsional)</string>
+
+    <!-- Diagnostics & Health -->
+    <string name="box_status_stale">Box stale</string>
+    <string name="diag_log_title">Log Diagnostik</string>
+    <string name="diag_log_empty">Belum ada log. Mulai stream RTSP/MQTT untuk melihat aktivitas.</string>
+    <string name="diag_log_copy">Salin</string>
+    <string name="diag_log_copied">Tersalin</string>
+    <string name="diag_log_clear">Bersihkan</string>
+    <string name="cd_diag_log_toggle">Buka atau tutup log diagnostik</string>
+    <string name="cd_diag_log_copy">Salin semua log diagnostik</string>
+    <string name="cd_diag_log_clear">Bersihkan log diagnostik</string>
 </resources>

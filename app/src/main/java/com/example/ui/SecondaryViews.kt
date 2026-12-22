@@ -100,6 +100,9 @@ import com.example.model.DocBatch
 import com.example.model.LineDirection
 import com.example.model.LineOrientation
 import com.example.model.LiveDetectionState
+import com.example.model.MqttStatusState
+import com.example.model.RtspStatusState
+import com.example.model.StreamSettings
 import com.example.tracker.YoloParser
 import com.example.ui.theme.CameraViewportBg
 import com.example.ui.theme.CanaryAmber
@@ -123,6 +126,10 @@ fun CameraCalibrationView(
     config: CameraConfig,
     liveFrame: LiveDetectionState?,
     displayBitmap: ImageBitmap?,
+    streamSettings: StreamSettings,
+    rtspStatus: RtspStatusState,
+    rtspReloadNonce: Long,
+    mqttStatus: MqttStatusState,
     directWsConnected: Boolean,
     directWsError: String?,
     scanningCameras: Boolean,
@@ -137,6 +144,8 @@ fun CameraCalibrationView(
     connectingServer: Boolean,
     foundServers: List<String>,
     serverError: String?,
+    onRtspStatusChange: (RtspStatusState) -> Unit,
+    onSaveStreamSettings: (StreamSettings) -> Unit,
     onScanCameras: () -> Unit,
     onPairCamera: (DiscoveredCameraClient) -> Unit,
     onReconnectDirectWs: () -> Unit,
@@ -199,6 +208,16 @@ fun CameraCalibrationView(
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        // 0. RTSP 30fps + MQTT Stream Configuration Card
+        StreamSettingsCard(
+            streamSettings = streamSettings,
+            rtspStatus = rtspStatus,
+            mqttStatus = mqttStatus,
+            cameraStatusMsg = cameraStatusMsg,
+            onSaveStreamSettings = onSaveStreamSettings,
+            onReconnect = onReconnectDirectWs,
+        )
+
         // 1. Camera Discovery & Pairing Card
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -622,7 +641,11 @@ fun CameraCalibrationView(
 
                 // Touch-draggable Calibration Canvas
                 val previewLine = YoloParser.configToCountingLine(lineOrientation, linePosition, lineDirection)
+                val useRtspPreview = streamSettings.isRtspEnabled && streamSettings.rtspUrl.isNotBlank()
                 val aspectRatio = when {
+                    useRtspPreview && rtspStatus.videoWidth > 0 && rtspStatus.videoHeight > 0 ->
+                        (rtspStatus.videoWidth.toFloat() / rtspStatus.videoHeight.toFloat()).coerceIn(0.6f, 2.0f)
+                    useRtspPreview -> 16f / 9f
                     displayBitmap != null && displayBitmap.width > 0 && displayBitmap.height > 0 ->
                         (displayBitmap.width.toFloat() / displayBitmap.height.toFloat()).coerceIn(0.6f, 2.0f)
                     liveFrame != null && liveFrame.frameWidth > 0 && liveFrame.frameHeight > 0 ->
@@ -663,15 +686,26 @@ fun CameraCalibrationView(
                             }
                         },
                 ) {
-                    if (displayBitmap != null) {
-                        Image(
-                            bitmap = displayBitmap,
-                            contentDescription = "Preview Prosotan",
-                            contentScale = ContentScale.FillBounds,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .alpha(0.80f),
-                        )
+                    when {
+                        useRtspPreview -> {
+                            RtspVideoSurface(
+                                rtspUrl = streamSettings.rtspUrl,
+                                forceRtpTcp = streamSettings.forceRtpTcp,
+                                reloadNonce = rtspReloadNonce,
+                                modifier = Modifier.fillMaxSize().alpha(0.85f),
+                                onStatusChange = onRtspStatusChange,
+                            )
+                        }
+                        displayBitmap != null -> {
+                            Image(
+                                bitmap = displayBitmap,
+                                contentDescription = "Preview Prosotan",
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .alpha(0.80f),
+                            )
+                        }
                     }
 
                     Canvas(modifier = Modifier.fillMaxSize()) {

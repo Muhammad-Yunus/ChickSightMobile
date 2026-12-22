@@ -26,8 +26,10 @@ import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -49,11 +51,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -61,10 +63,18 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.model.BoxScaleMode
 import com.example.model.CameraConfig
 import com.example.model.DocBatch
 import com.example.model.LineDirection
 import com.example.model.LiveDetectionState
+import com.example.model.MqttConnectionStatus
+import com.example.model.MqttStatusState
+import com.example.model.RtspPlaybackStatus
+import com.example.model.RtspStatusState
+import com.example.model.StreamSettings
+import com.example.model.StreamSourceMode
 import com.example.tracker.YoloParser
 import com.example.ui.theme.CameraViewportBg
 import com.example.ui.theme.CanaryAmber
@@ -74,6 +84,7 @@ import com.example.ui.theme.ChuteLime
 import com.example.ui.theme.ChuteLimeStroke
 import com.example.ui.theme.ControlCornerShape
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -88,16 +99,22 @@ fun LiveCameraHero(
     activeBatch: DocBatch?,
     liveFrame: LiveDetectionState?,
     displayBitmap: ImageBitmap?,
+    streamSettings: StreamSettings,
+    rtspStatus: RtspStatusState,
+    rtspReloadNonce: Long,
+    mqttStatus: MqttStatusState,
+    clockSkewMs: Long,
     sessionCrossedCount: Int,
     wsConnected: Boolean,
     directWsConnected: Boolean,
     mjpegLoaded: Boolean,
     savingSnapshot: Boolean,
+    onRtspStatusChange: (RtspStatusState) -> Unit,
     onSaveSnapshot: () -> Unit,
     onOpenCameraSetup: () -> Unit,
     onResetCounter: () -> Unit,
 ) {
-    var gaugeCollapsed by remember { mutableStateOf(false) }
+    var gaugeCollapsed by remember { mutableStateOf(true) }
 
     val frameCount = liveFrame?.totalCount ?: 0
     val targetCapacity = activeBatch?.targetCount ?: config.targetBoxCapacity
@@ -113,10 +130,20 @@ fun LiveCameraHero(
         else -> "Menghitung DOC"
     }
 
-    val hasAnyVideo = displayBitmap != null
-    val isStreamActive = directWsConnected || mjpegLoaded || (wsConnected && liveFrame != null)
-    val effectiveDirection = YoloParser.normalizeLineDirection(config.lineDirection, config.lineOrientation)
-    val configuredLine = YoloParser.configToCountingLine(config)
+    val useRtsp = streamSettings.isRtspEnabled && streamSettings.rtspUrl.isNotBlank()
+    val hasAnyVideo = useRtsp && rtspStatus.status == RtspPlaybackStatus.PLAYING || displayBitmap != null
+    val isStreamActive = when (streamSettings.sourceMode) {
+        StreamSourceMode.RTSP_MQTT -> rtspStatus.status == RtspPlaybackStatus.PLAYING || mqttStatus.status == MqttConnectionStatus.CONNECTED
+        StreamSourceMode.RTSP_WS -> rtspStatus.status == RtspPlaybackStatus.PLAYING || wsConnected
+        StreamSourceMode.WS_LEGACY -> directWsConnected || mjpegLoaded || (wsConnected && liveFrame != null)
+    }
+    val effectiveDirection = remember(config.lineDirection, config.lineOrientation) {
+        YoloParser.normalizeLineDirection(config.lineDirection, config.lineOrientation)
+    }
+    val configuredLine = remember(config.lineOrientation, config.linePosition, config.lineDirection) {
+        YoloParser.configToCountingLine(config)
+    }
+    val isMqttStale = streamSettings.sourceMode == StreamSourceMode.RTSP_MQTT && mqttStatus.isStale
     val textMeasurer = rememberTextMeasurer()
     val boxLabelStyle = remember {
         TextStyle(
@@ -126,53 +153,110 @@ fun LiveCameraHero(
             fontFamily = JetBrainsMonoFontFamily,
         )
     }
+    val staleTag = stringResource(R.string.box_status_stale)
+
+    val topBadgeText = when (streamSettings.sourceMode) {
+        StreamSourceMode.RTSP_MQTT, StreamSourceMode.RTSP_WS -> {
+            val resLabel = if (rtspStatus.videoHeight >= 1000) "1080p" else if (rtspStatus.videoHeight > 0) "${rtspStatus.videoHeight}p" else ""
+            when (rtspStatus.status) {
+                RtspPlaybackStatus.PLAYING -> {
+                    val fpsPart = if (rtspStatus.fps > 0) "${rtspStatus.fps}fps" else "Live"
+                    val videoText = if (resLabel.isNotEmpty()) "RTSP $resLabel · $fpsPart" else "RTSP · $fpsPart"
+                    val boxPart = when {
+                        isMqttStale -> " · $staleTag"
+                        streamSettings.sourceMode == StreamSourceMode.RTSP_MQTT && mqttStatus.status == MqttConnectionStatus.CONNECTED -> {
+                            if (mqttStatus.messagesPerSec > 0.0) " · Box %.1ffps".format(mqttStatus.messagesPerSec) else " · MQTT OK"
+                        }
+                        streamSettings.sourceMode == StreamSourceMode.RTSP_MQTT && mqttStatus.status == MqttConnectionStatus.CONNECTING -> " · MQTT..."
+                        streamSettings.sourceMode == StreamSourceMode.RTSP_MQTT -> " · MQTT Off"
+                        wsConnected -> " · WS OK"
+                        else -> ""
+                    }
+                    videoText + boxPart
+                }
+                RtspPlaybackStatus.BUFFERING -> stringResource(R.string.rtsp_status_buffering)
+                RtspPlaybackStatus.ERROR -> rtspStatus.errorMessage ?: stringResource(R.string.rtsp_status_error)
+                RtspPlaybackStatus.IDLE -> stringResource(R.string.rtsp_status_idle)
+            }
+        }
+        StreamSourceMode.WS_LEGACY -> when {
+            directWsConnected || (wsConnected && liveFrame != null) -> "Kamera Terhubung"
+            mjpegLoaded -> "Kamera Aktif"
+            wsConnected -> "Kamera Offline · Server OK"
+            else -> "${config.name} · Offline"
+        }
+    }
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 290.dp, max = 380.dp),
+            .heightIn(min = 250.dp, max = 360.dp),
         shape = RoundedCornerShape(26.dp),
         color = CameraViewportBg,
         shadowElevation = 6.dp,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // 1. Live Video Feed or Subtle Grid Fallback
-            if (displayBitmap != null) {
-                Image(
-                    bitmap = displayBitmap,
-                    contentDescription = "Tampilan Kamera Prosotan DOC",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color(0x18FACC15), Color.Transparent),
-                            center = Offset(size.width * 0.5f, size.height * 0.25f),
-                            radius = size.width * 0.65f,
-                        )
+            // 1. Live Video Feed (Media3 RTSP H264 30fps or Legacy Bitmap/MJPEG or Grid Fallback)
+            when {
+                useRtsp -> {
+                    RtspVideoSurface(
+                        rtspUrl = streamSettings.rtspUrl,
+                        forceRtpTcp = streamSettings.forceRtpTcp,
+                        reloadNonce = rtspReloadNonce,
+                        modifier = Modifier.fillMaxSize(),
+                        onStatusChange = onRtspStatusChange,
                     )
-                    val step = 32.dp.toPx()
-                    var x = 0f
-                    while (x < size.width) {
-                        drawLine(
-                            color = Color.White.copy(alpha = 0.04f),
-                            start = Offset(x, 0f),
-                            end = Offset(x, size.height),
-                            strokeWidth = 1f,
-                        )
-                        x += step
+                    if (rtspStatus.status == RtspPlaybackStatus.BUFFERING) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                color = CanaryYellow,
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(34.dp),
+                            )
+                        }
                     }
-                    var y = 0f
-                    while (y < size.height) {
-                        drawLine(
-                            color = Color.White.copy(alpha = 0.04f),
-                            start = Offset(0f, y),
-                            end = Offset(size.width, y),
-                            strokeWidth = 1f,
+                }
+                displayBitmap != null -> {
+                    Image(
+                        bitmap = displayBitmap,
+                        contentDescription = stringResource(R.string.cd_rtsp_video),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                else -> {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color(0x18FACC15), Color.Transparent),
+                                center = Offset(size.width * 0.5f, size.height * 0.25f),
+                                radius = size.width * 0.65f,
+                            )
                         )
-                        y += step
+                        val step = 32.dp.toPx()
+                        var x = 0f
+                        while (x < size.width) {
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.04f),
+                                start = Offset(x, 0f),
+                                end = Offset(x, size.height),
+                                strokeWidth = 1f,
+                            )
+                            x += step
+                        }
+                        var y = 0f
+                        while (y < size.height) {
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.04f),
+                                start = Offset(0f, y),
+                                end = Offset(size.width, y),
+                                strokeWidth = 1f,
+                            )
+                            y += step
+                        }
                     }
                 }
             }
@@ -184,30 +268,50 @@ fun LiveCameraHero(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color.Black.copy(alpha = 0.55f),
+                                Color.Black.copy(alpha = 0.58f),
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.60f),
+                                Color.Black.copy(alpha = 0.64f),
                             )
                         )
                     )
             )
 
-            // 3. Precision Counting Line & Bounding Boxes Canvas
+            // 3. Precision Counting Line & Bounding Boxes Canvas (aligned strictly to actual video content bounds)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-                val hasMediaRatio = (displayBitmap != null && displayBitmap.width > 0 && displayBitmap.height > 0) ||
-                    (liveFrame != null && liveFrame.frameWidth > 0 && liveFrame.frameHeight > 0)
-                val mediaW = when {
-                    displayBitmap != null && displayBitmap.width > 0 -> displayBitmap.width.toFloat()
-                    liveFrame != null && liveFrame.frameWidth > 0 -> liveFrame.frameWidth.toFloat()
-                    else -> w
-                }.coerceAtLeast(1f)
-                val mediaH = when {
-                    displayBitmap != null && displayBitmap.height > 0 -> displayBitmap.height.toFloat()
-                    liveFrame != null && liveFrame.frameHeight > 0 -> liveFrame.frameHeight.toFloat()
-                    else -> h
-                }.coerceAtLeast(1f)
+                val mediaW: Float
+                val mediaH: Float
+                val hasMediaRatio: Boolean
+                when {
+                    useRtsp && rtspStatus.videoWidth > 0 && rtspStatus.videoHeight > 0 -> {
+                        val sar = rtspStatus.pixelWidthHeightRatio.coerceAtLeast(0.1f)
+                        mediaW = rtspStatus.videoWidth.toFloat() * sar
+                        mediaH = rtspStatus.videoHeight.toFloat()
+                        hasMediaRatio = true
+                    }
+                    useRtsp -> {
+                        mediaW = 1920f
+                        mediaH = 1080f
+                        hasMediaRatio = true
+                    }
+                    displayBitmap != null && displayBitmap.width > 0 && displayBitmap.height > 0 -> {
+                        mediaW = displayBitmap.width.toFloat()
+                        mediaH = displayBitmap.height.toFloat()
+                        hasMediaRatio = true
+                    }
+                    liveFrame != null && liveFrame.frameWidth > 0 && liveFrame.frameHeight > 0 -> {
+                        mediaW = liveFrame.frameWidth.toFloat()
+                        mediaH = liveFrame.frameHeight.toFloat()
+                        hasMediaRatio = true
+                    }
+                    else -> {
+                        mediaW = w
+                        mediaH = h
+                        hasMediaRatio = false
+                    }
+                }
+
                 val scale = if (hasMediaRatio) min(w / mediaW, h / mediaH) else 1f
                 val drawW = if (hasMediaRatio) mediaW * scale else w
                 val drawH = if (hasMediaRatio) mediaH * scale else h
@@ -267,17 +371,21 @@ fun LiveCameraHero(
                     drawLine(Color(0xBF0F172A), Offset(x1, y1), Offset(x2, y2), strokeWidth = 9f)
                     drawLine(CanaryYellow, Offset(x1, y1), Offset(x2, y2), strokeWidth = 5f)
 
-                    listOf(Offset(x1, y1), Offset(x2, y2)).forEach { pt ->
-                        val clamped = Offset(
-                            pt.x.coerceIn(offsetX + 8f, offsetX + drawW - 8f),
-                            pt.y.coerceIn(offsetY + 8f, offsetY + drawH - 8f),
-                        )
-                        drawCircle(Color(0xFF18181B), radius = 9f, center = clamped)
-                        drawCircle(CanaryYellow, radius = 9f, center = clamped, style = Stroke(width = 4f))
-                    }
+                    val c1 = Offset(
+                        x1.coerceIn(offsetX + 8f, offsetX + drawW - 8f),
+                        y1.coerceIn(offsetY + 8f, offsetY + drawH - 8f),
+                    )
+                    drawCircle(Color(0xFF18181B), radius = 9f, center = c1)
+                    drawCircle(CanaryYellow, radius = 9f, center = c1, style = Stroke(width = 4f))
+                    val c2 = Offset(
+                        x2.coerceIn(offsetX + 8f, offsetX + drawW - 8f),
+                        y2.coerceIn(offsetY + 8f, offsetY + drawH - 8f),
+                    )
+                    drawCircle(Color(0xFF18181B), radius = 9f, center = c2)
+                    drawCircle(CanaryYellow, radius = 9f, center = c2, style = Stroke(width = 4f))
 
-                    // Bounding Boxes & #trackId · conf% pills
-                    liveFrame?.boxes?.forEach { box ->
+                    // Bounding Boxes & label/track/confidence pills (hidden when MQTT stream is stale)
+                    if (!isMqttStale) liveFrame?.boxes?.forEach { box ->
                         val bx = offsetX + box.x.toFloat() * drawW
                         val by = offsetY + box.y.toFloat() * drawH
                         val bw = max(16f, box.w.toFloat() * drawW)
@@ -299,10 +407,15 @@ fun LiveCameraHero(
                             style = Stroke(width = if (box.pastLine) 5f else 4f),
                         )
 
-                        if (bw >= 36f) {
+                        if (bw >= 30f) {
                             val confPct = if (box.conf.isFinite()) (box.conf * 100.0).roundToInt().coerceIn(0, 100) else 0
                             val track = box.trackId?.trim().orEmpty()
-                            val label = if (track.isNotEmpty()) "#$track · ${confPct}%" else "${confPct}%"
+                            val clsName = box.label.trim().take(10)
+                            val label = when {
+                                track.isNotEmpty() && clsName.isNotEmpty() -> "#$track $clsName ${confPct}%"
+                                track.isNotEmpty() -> "#$track · ${confPct}%"
+                                else -> "$clsName ${confPct}%".trim()
+                            }
                             val measured = textMeasurer.measure(text = label, style = boxLabelStyle)
                             val pillW = measured.size.width + 12f
                             val pillH = measured.size.height + 6f
@@ -345,10 +458,10 @@ fun LiveCameraHero(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.58f),
+                            color = Color.Black.copy(alpha = 0.62f),
                             modifier = Modifier
                                 .height(36.dp)
-                                .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape),
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp),
@@ -356,19 +469,21 @@ fun LiveCameraHero(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Icon(
-                                    imageVector = if (isStreamActive) Icons.Filled.Wifi else Icons.Filled.WifiOff,
+                                    imageVector = when {
+                                        useRtsp && rtspStatus.status == RtspPlaybackStatus.PLAYING -> Icons.Filled.Videocam
+                                        isStreamActive -> Icons.Filled.Wifi
+                                        else -> Icons.Filled.WifiOff
+                                    },
                                     contentDescription = null,
                                     tint = if (isStreamActive) CanaryYellow else Color(0xFFA3A3A3),
                                     modifier = Modifier.size(14.dp),
                                 )
                                 Text(
-                                    text = when {
-                                        directWsConnected || (wsConnected && liveFrame != null) -> "Kamera Terhubung"
-                                        mjpegLoaded -> "Kamera Aktif"
-                                        wsConnected -> "Kamera Offline · Server OK"
-                                        else -> "${config.name} · Offline"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = topBadgeText,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = if (useRtsp) JetBrainsMonoFontFamily else MaterialTheme.typography.labelMedium.fontFamily,
+                                        fontSize = 11.sp,
+                                    ),
                                     color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -396,7 +511,12 @@ fun LiveCameraHero(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    Icon(Icons.Filled.Save, contentDescription = "Simpan Snapshot", tint = Color(0xFF0A0A0A), modifier = Modifier.size(15.dp))
+                                    Icon(
+                                        Icons.Filled.Save,
+                                        contentDescription = stringResource(R.string.cd_snapshot),
+                                        tint = Color(0xFF0A0A0A),
+                                        modifier = Modifier.size(15.dp),
+                                    )
                                     Text(
                                         text = if (savingSnapshot) "Simpan..." else "Simpan",
                                         style = MaterialTheme.typography.labelMedium,
@@ -421,7 +541,7 @@ fun LiveCameraHero(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Filled.CameraAlt,
-                                    contentDescription = "Pengaturan Kamera",
+                                    contentDescription = stringResource(R.string.cd_camera_settings),
                                     tint = CanaryYellow,
                                     modifier = Modifier.size(20.dp),
                                 )
@@ -441,7 +561,7 @@ fun LiveCameraHero(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Filled.RestartAlt,
-                                    contentDescription = "Reset Hitungan",
+                                    contentDescription = stringResource(R.string.cd_reset_counter),
                                     tint = CanaryYellow,
                                     modifier = Modifier.size(20.dp),
                                 )
@@ -450,7 +570,7 @@ fun LiveCameraHero(
                     }
                 }
 
-                // Center area: expanded floating gauge only (empty when collapsed so video & line stay clear)
+                // Center area: expanded floating gauge only (collapsed by default so RTSP video stays unobstructed)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -503,7 +623,7 @@ fun LiveCameraHero(
                                     ) {
                                         Icon(
                                             Icons.Filled.CloseFullscreen,
-                                            contentDescription = "Perkecil overlay",
+                                            contentDescription = stringResource(R.string.cd_collapse_overlay),
                                             modifier = Modifier.size(14.dp),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -567,7 +687,7 @@ fun LiveCameraHero(
                     }
                 }
 
-                // Bottom Overlay Section: Collapsed Gauge Balloon (above) + Bottom Helper Bar
+                // Bottom Overlay Section
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -579,7 +699,7 @@ fun LiveCameraHero(
                         ) {
                             Surface(
                                 shape = ControlCornerShape,
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                                 shadowElevation = 6.dp,
                                 modifier = Modifier
                                     .height(48.dp)
@@ -597,14 +717,72 @@ fun LiveCameraHero(
                                         text = "$sessionCrossedCount/$targetCapacity ($fillPercent%)",
                                         style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
                                     )
-                                    Icon(Icons.Filled.OpenInFull, contentDescription = "Perbesar overlay", modifier = Modifier.size(15.dp))
+                                    Icon(
+                                        Icons.Filled.OpenInFull,
+                                        contentDescription = stringResource(R.string.cd_expand_overlay),
+                                        modifier = Modifier.size(15.dp),
+                                    )
                                 }
                             }
                         }
                     }
 
                     // Bottom Helper Bar
+                    val scaleTag = if (streamSettings.boxScaleMode == BoxScaleMode.LETTERBOX) "Letterbox" else "Stretch"
+                    val showSkew = abs(clockSkewMs) > 2_000L
                     when {
+                        !useRtsp && !hasAnyVideo && liveFrame == null -> {
+                            Text(
+                                text = if (streamSettings.isRtspEnabled) {
+                                    stringResource(R.string.camera_no_rtsp_video)
+                                } else {
+                                    "Kamera offline · Ketuk 'Kamera' untuk hubungkan."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFD4D4D8),
+                            )
+                        }
+                        useRtsp -> {
+                            val inferText = if ((liveFrame?.inferenceMs ?: 0.0) > 0.0) {
+                                " · ${(liveFrame?.inferenceMs ?: 0.0).roundToInt()}ms"
+                            } else ""
+                            val skewText = if (showSkew) " · skew ${clockSkewMs}ms" else ""
+                            val dropText = if (rtspStatus.droppedFrames > 0) " · drop ${rtspStatus.droppedFrames}" else ""
+                            val errText = if (mqttStatus.parseErrors > 0L) " · err ${mqttStatus.parseErrors}" else ""
+                            val staleHint = if (isMqttStale && mqttStatus.lastMessageAgeMs > 0L) {
+                                " · ${staleTag} (${mqttStatus.lastMessageAgeMs / 1000L}s)"
+                            } else ""
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "$scaleTag$inferText$skewText$dropText$errText$staleHint",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = if (isMqttStale || mqttStatus.parseErrors > 0L) CanaryYellow else Color(0xFFE4E4E7),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.65f),
+                                    modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                                ) {
+                                    Text(
+                                        text = "Di layar: $frameCount",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = CanaryYellow,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                        }
                         liveFrame?.missingImage == true -> {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -636,13 +814,6 @@ fun LiveCameraHero(
                                     )
                                 }
                             }
-                        }
-                        !hasAnyVideo && liveFrame == null -> {
-                            Text(
-                                text = "Kamera offline · Ketuk 'Kamera' untuk hubungkan.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFD4D4D8),
-                            )
                         }
                         else -> {
                             val dirText = when (effectiveDirection) {

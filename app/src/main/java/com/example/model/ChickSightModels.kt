@@ -139,6 +139,8 @@ data class LiveDetectionState(
     val frameHeight: Int = 480,
     val timestamp: String,
     val source: String,
+    val sourceEpochMs: Long = 0L,
+    val syncDeltaMs: Long? = null,
 )
 
 data class DocBatch(

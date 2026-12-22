@@ -1,11 +1,13 @@
 package com.example.tracker
 
+import com.example.model.BoxScaleMode
 import com.example.model.CameraConfig
 import com.example.model.CoordFormat
 import com.example.model.CountingLine
 import com.example.model.DetectedBox
 import com.example.model.LineDirection
 import com.example.model.LineOrientation
+import com.example.util.ChickSightLogger
 import com.example.util.DateTimeCompat
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,9 +31,14 @@ data class ParsedDetectionFrame(
     val frameWidth: Int,
     val frameHeight: Int,
     val timestamp: String,
+    val sourceEpochMs: Long = 0L,
+    val droppedBoxes: Int = 0,
+    val mappingSummary: String = "",
 )
 
 object YoloParser {
+    @Volatile
+    private var lastMappingLogKey: String = ""
 
     private fun clamp01(value: Double): Double {
         if (!value.isFinite()) return 0.0
@@ -226,13 +233,35 @@ object YoloParser {
         coordFormat: CoordFormat = CoordFormat.CENTER,
         defaultFrameWidth: Int = 640,
         defaultFrameHeight: Int = 480,
+        boxScaleMode: BoxScaleMode = BoxScaleMode.STRETCH,
+        videoWidth: Int = 1920,
+        videoHeight: Int = 1080,
     ): ParsedDetectionFrame? {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) return null
         val root = try {
-            JSONObject(rawJson)
-        } catch (_: Exception) {
+            when {
+                trimmed.startsWith("{") -> JSONObject(trimmed)
+                trimmed.startsWith("[") -> JSONObject().put("boxes", JSONArray(trimmed))
+                else -> {
+                    ChickSightLogger.d(ChickSightLogger.TAG_YOLO, "Non-JSON payload ignored (len=${trimmed.length})")
+                    return null
+                }
+            }
+        } catch (e: Exception) {
+            ChickSightLogger.w(ChickSightLogger.TAG_YOLO, "JSON parse error (len=${trimmed.length})", e)
             return null
         }
-        return parseRecameraPayload(root, confidenceThreshold, coordFormat, defaultFrameWidth, defaultFrameHeight)
+        return parseRecameraPayload(
+            root = root,
+            confidenceThreshold = confidenceThreshold,
+            coordFormat = coordFormat,
+            defaultFrameWidth = defaultFrameWidth,
+            defaultFrameHeight = defaultFrameHeight,
+            boxScaleMode = boxScaleMode,
+            videoWidth = videoWidth,
+            videoHeight = videoHeight,
+        )
     }
 
     fun parseRecameraPayload(
@@ -241,8 +270,22 @@ object YoloParser {
         coordFormat: CoordFormat = CoordFormat.CENTER,
         defaultFrameWidth: Int = 640,
         defaultFrameHeight: Int = 480,
+        boxScaleMode: BoxScaleMode = BoxScaleMode.LETTERBOX,
+        videoWidth: Int = 1920,
+        videoHeight: Int = 1080,
     ): ParsedDetectionFrame? {
-        val data = root.optJSONObject("data") ?: root
+        // Handle brokers that wrap payload JSON as a string under "data"
+        val rawDataObj = root.optJSONObject("data")
+        val data = if (rawDataObj != null) {
+            rawDataObj
+        } else {
+            val dataStr = root.optString("data", "").trim()
+            if (dataStr.startsWith("{")) {
+                runCatching { JSONObject(dataStr) }.getOrNull() ?: root
+            } else {
+                root
+            }
+        }
         val threshold = clamp01(confidenceThreshold)
 
         val resArr = data.optJSONArray("resolution") ?: root.optJSONArray("resolution")
@@ -358,6 +401,42 @@ object YoloParser {
         val parsedBoxes = mutableListOf<DetectedBox>()
         var inZoneCount = 0
         var confSum = 0.0
+        var droppedBoxes = 0
+
+        // Precompute exact letterbox padding geometry for this frame once (zero per-box overhead)
+        val useLetterbox = boxScaleMode == BoxScaleMode.LETTERBOX && videoWidth > 0 && videoHeight > 0
+        val scale: Double
+        val contentW: Double
+        val contentH: Double
+        val padX: Double
+        val padY: Double
+        if (useLetterbox) {
+            scale = min(
+                frameWidth.toDouble() / videoWidth.toDouble(),
+                frameHeight.toDouble() / videoHeight.toDouble(),
+            )
+            contentW = max(1.0, videoWidth.toDouble() * scale)
+            contentH = max(1.0, videoHeight.toDouble() * scale)
+            padX = (frameWidth.toDouble() - contentW) / 2.0
+            padY = (frameHeight.toDouble() - contentH) / 2.0
+        } else {
+            scale = 1.0
+            contentW = frameWidth.toDouble()
+            contentH = frameHeight.toDouble()
+            padX = 0.0
+            padY = 0.0
+        }
+
+        val mappingSummary = if (useLetterbox) {
+            "letterbox ${videoWidth}x${videoHeight}->${frameWidth}x${frameHeight} pad=(${round1(padX)},${round1(padY)}) active=(${round1(contentW)}x${round1(contentH)})"
+        } else {
+            "stretch ${frameWidth}x${frameHeight}->${videoWidth}x${videoHeight}"
+        }
+        val mappingKey = "$mappingSummary|fmt=${coordFormat.wireValue}"
+        if (mappingKey != lastMappingLogKey) {
+            lastMappingLogKey = mappingKey
+            ChickSightLogger.i(ChickSightLogger.TAG_YOLO, "Coord mapping updated: $mappingKey")
+        }
 
         for (i in 0 until rawList.length()) {
             val item = rawList.opt(i)
@@ -378,38 +457,53 @@ object YoloParser {
                     rh = item.optDouble(3, Double.NaN)
                     conf = item.optDouble(4, Double.NaN)
 
-                    val labelFromArr = labelsArr?.optString(i, "")?.trim().orEmpty()
-                    if (labelFromArr.isNotEmpty()) {
-                        label = labelFromArr
-                    } else if (item.length() > 5 && !item.isNull(5)) {
-                        val cls = item.opt(5)
-                        label = if (cls is String) cls else "DOC-$cls"
+                    val clsRaw = if (item.length() > 5 && !item.isNull(5)) item.opt(5) else null
+                    val clsIndex = when (clsRaw) {
+                        is Number -> clsRaw.toInt()
+                        is String -> clsRaw.toIntOrNull()
+                        else -> null
+                    }
+                    val labelByClass = if (clsIndex != null && labelsArr != null && clsIndex in 0 until labelsArr.length()) {
+                        labelsArr.optString(clsIndex, "").trim()
+                    } else {
+                        ""
+                    }
+                    val labelByIndex = labelsArr?.optString(i, "")?.trim().orEmpty()
+                    label = when {
+                        labelByClass.isNotEmpty() -> labelByClass
+                        clsRaw is String && clsRaw.isNotBlank() -> clsRaw.trim()
+                        labelByIndex.isNotEmpty() -> labelByIndex
+                        clsRaw != null -> "DOC-$clsRaw"
+                        else -> "DOC"
                     }
 
                     if (tracksArr != null && i < tracksArr.length() && !tracksArr.isNull(i)) {
                         trackId = tracksArr.opt(i)?.toString()
                     }
-                } else continue
+                } else {
+                    droppedBoxes++
+                    continue
+                }
 
                 is JSONObject -> {
                     rx = listOf(
                         item.optDouble("x", Double.NaN),
                         item.optDouble("cx", Double.NaN),
                         item.optDouble("left", Double.NaN),
-                    ).firstOrNull { it.isFinite() } ?: 0.0
+                    ).firstOrNull { it.isFinite() } ?: Double.NaN
                     ry = listOf(
                         item.optDouble("y", Double.NaN),
                         item.optDouble("cy", Double.NaN),
                         item.optDouble("top", Double.NaN),
-                    ).firstOrNull { it.isFinite() } ?: 0.0
+                    ).firstOrNull { it.isFinite() } ?: Double.NaN
                     rw = listOf(
                         item.optDouble("w", Double.NaN),
                         item.optDouble("width", Double.NaN),
-                    ).firstOrNull { it.isFinite() } ?: 0.0
+                    ).firstOrNull { it.isFinite() } ?: Double.NaN
                     rh = listOf(
                         item.optDouble("h", Double.NaN),
                         item.optDouble("height", Double.NaN),
-                    ).firstOrNull { it.isFinite() } ?: 0.0
+                    ).firstOrNull { it.isFinite() } ?: Double.NaN
 
                     val rawScore = when {
                         item.has("conf") -> item.optDouble("conf", Double.NaN)
@@ -422,8 +516,20 @@ object YoloParser {
                     }
                     conf = rawScore
 
+                    val clsIdObj = when {
+                        item.has("classId") -> item.optInt("classId", -1)
+                        item.has("class_id") -> item.optInt("class_id", -1)
+                        item.has("target") -> item.optInt("target", -1)
+                        else -> -1
+                    }
+                    val labelByClassObj = if (clsIdObj >= 0 && labelsArr != null && clsIdObj < labelsArr.length()) {
+                        labelsArr.optString(clsIdObj, "").trim()
+                    } else {
+                        ""
+                    }
                     val lbl = item.optString("label", "").trim()
                         .ifEmpty { item.optString("class", "").trim() }
+                        .ifEmpty { labelByClassObj }
                         .ifEmpty { labelsArr?.optString(i, "")?.trim().orEmpty() }
                     if (lbl.isNotEmpty()) label = lbl
 
@@ -433,10 +539,14 @@ object YoloParser {
                         trackId = tracksArr.opt(i)?.toString()
                     }
                 }
-                else -> continue
+                else -> {
+                    droppedBoxes++
+                    continue
+                }
             }
 
-            if (!rx.isFinite() || !ry.isFinite() || !rw.isFinite() || !rh.isFinite() || !conf.isFinite()) {
+            if (!rx.isFinite() || !ry.isFinite() || !rw.isFinite() || !rh.isFinite() || !conf.isFinite() || rw <= 0.0 || rh <= 0.0) {
+                droppedBoxes++
                 continue
             }
             if (hasExplicitConf && ((conf > 1.0 && conf <= 100.0) || (isPercentScale && conf in 0.0..100.0))) {
@@ -444,27 +554,52 @@ object YoloParser {
             }
             if (conf < threshold) continue
 
-            val isPixel = rx > 1.5 || ry > 1.5 || rw > 1.5 || rh > 1.5
-            val nx = if (isPixel) rx / frameWidth else rx
-            val ny = if (isPixel) ry / frameHeight else ry
-            val nw = clamp01(if (isPixel) rw / frameWidth else rw)
-            val nh = clamp01(if (isPixel) rh / frameHeight else rh)
+            val isPixel = resArr != null || rx > 1.5 || ry > 1.5 || rw > 1.5 || rh > 1.5
 
-            val cx: Double
-            val cy: Double
+            // Convert edges (x1,y1,x2,y2) to normalized [0..1] video-frame space BEFORE clamping,
+            // so boxes partially touching top/bottom YOLO letterbox padding clip accurately.
+            val rawX1: Double
+            val rawY1: Double
+            val rawX2: Double
+            val rawY2: Double
+            if (coordFormat == CoordFormat.CENTER) {
+                rawX1 = rx - rw / 2.0
+                rawY1 = ry - rh / 2.0
+                rawX2 = rx + rw / 2.0
+                rawY2 = ry + rh / 2.0
+            } else {
+                rawX1 = rx
+                rawY1 = ry
+                rawX2 = rx + rw
+                rawY2 = ry + rh
+            }
+
             val topLeftX: Double
             val topLeftY: Double
-            if (coordFormat == CoordFormat.CENTER) {
-                cx = clamp01(nx)
-                cy = clamp01(ny)
-                topLeftX = clamp01(cx - nw / 2.0)
-                topLeftY = clamp01(cy - nh / 2.0)
+            val bottomRightX: Double
+            val bottomRightY: Double
+            if (isPixel) {
+                topLeftX = clamp01((rawX1 - padX) / contentW)
+                topLeftY = clamp01((rawY1 - padY) / contentH)
+                bottomRightX = clamp01((rawX2 - padX) / contentW)
+                bottomRightY = clamp01((rawY2 - padY) / contentH)
             } else {
-                topLeftX = clamp01(nx)
-                topLeftY = clamp01(ny)
-                cx = clamp01(topLeftX + nw / 2.0)
-                cy = clamp01(topLeftY + nh / 2.0)
+                topLeftX = clamp01(rawX1)
+                topLeftY = clamp01(rawY1)
+                bottomRightX = clamp01(rawX2)
+                bottomRightY = clamp01(rawY2)
             }
+
+            val nw = bottomRightX - topLeftX
+            val nh = bottomRightY - topLeftY
+            // Discard boxes lying completely inside the black top/bottom letterbox padding bars
+            if (nw <= 0.0005 || nh <= 0.0005) {
+                droppedBoxes++
+                continue
+            }
+
+            val cx = clamp01(topLeftX + nw / 2.0)
+            val cy = clamp01(topLeftY + nh / 2.0)
 
             val pastLine = primaryLine != null && signedSideOfLine(cx, cy, primaryLine) >= 0.0
             if (pastLine) inZoneCount++
@@ -487,6 +622,12 @@ object YoloParser {
         val totalCount = parsedBoxes.size
         val avgConfidence = if (totalCount > 0) round1((confSum / totalCount) * 100.0) else 0.0
 
+        val rawEpoch = listOf(
+            data.optLong("timestamp", 0L),
+            root.optLong("timestamp", 0L),
+        ).firstOrNull { it > 0L } ?: 0L
+        val sourceEpochMs = if (rawEpoch in 1L..9_999_999_999L) rawEpoch * 1000L else rawEpoch
+
         return ParsedDetectionFrame(
             boxes = parsedBoxes,
             lines = parsedLines,
@@ -501,6 +642,9 @@ object YoloParser {
             frameWidth = frameWidth,
             frameHeight = frameHeight,
             timestamp = DateTimeCompat.nowIsoUtc(),
+            sourceEpochMs = sourceEpochMs,
+            droppedBoxes = droppedBoxes,
+            mappingSummary = mappingSummary,
         )
     }
 }
