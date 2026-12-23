@@ -160,15 +160,15 @@ fun LiveCameraHero(
             val resLabel = if (rtspStatus.videoHeight >= 1000) "1080p" else if (rtspStatus.videoHeight > 0) "${rtspStatus.videoHeight}p" else ""
             when (rtspStatus.status) {
                 RtspPlaybackStatus.PLAYING -> {
-                    val fpsPart = if (rtspStatus.fps > 0) "${rtspStatus.fps}fps" else "Live"
+                    val fpsPart = if (rtspStatus.fps > 0) "${rtspStatus.fps}f" else "OK"
                     val videoText = if (resLabel.isNotEmpty()) "$resLabel·$fpsPart" else fpsPart
                     val boxPart = when {
                         isMqttStale -> " · $staleTag"
                         streamSettings.sourceMode == StreamSourceMode.RTSP_MQTT && mqttStatus.status == MqttConnectionStatus.CONNECTED -> {
-                            if (mqttStatus.messagesPerSec > 0.0) " · M%.0f".format(mqttStatus.messagesPerSec) else " · M:OK"
+                            if (mqttStatus.messagesPerSec > 0.0) " · M%.0f".format(mqttStatus.messagesPerSec) else " · M"
                         }
                         streamSettings.sourceMode == StreamSourceMode.RTSP_MQTT && mqttStatus.status == MqttConnectionStatus.CONNECTING -> " · M.."
-                        streamSettings.sourceMode == StreamSourceMode.RTSP_MQTT -> " · M:Off"
+                        streamSettings.sourceMode == StreamSourceMode.RTSP_MQTT -> " · M0"
                         wsConnected -> " · WS"
                         else -> ""
                     }

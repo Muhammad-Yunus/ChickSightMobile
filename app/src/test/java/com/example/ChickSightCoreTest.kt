@@ -221,4 +221,54 @@ class ChickSightCoreTest {
         assertEquals(validLine, unchangedLine)
         assertEquals(null, unchangedReason)
     }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test
+    fun h264SdpSanitizer_stripsTruncatedVui_preservingExactReCameraHeader() {
+        // Exact reCamera SG2002 / LIVE555 truncated SDP SPS (11 bytes, cut at 0x00) & PPS (4 bytes):
+        //   SPS: 67424028a680780227e584  (profile=66, constraint=0x40, level=40, log2_max_frame_num_minus4=1, poc_type=2, 1920x1080 crop=0,0,0,4, vui=1 truncated!)
+        //   PPS: 68ce3880
+        val reCamSpsB64 = java.util.Base64.getEncoder().encodeToString(
+            byteArrayOf(
+                0x67, 0x42, 0x40, 0x28, 0xA6.toByte(), 0x80.toByte(),
+                0x78, 0x02, 0x27, 0xE5.toByte(), 0x84.toByte(),
+            )
+        )
+        val reCamPpsB64 = java.util.Base64.getEncoder().encodeToString(
+            byteArrayOf(0x68, 0xCE.toByte(), 0x38, 0x80.toByte())
+        )
+        val fmtp = "a=fmtp:96 packetization-mode=1; profile-level-id=424028; sprop-parameter-sets=$reCamSpsB64,$reCamPpsB64"
+        val (fixed, reason) = com.example.data.H264SdpSanitizer.sanitizeFmtpLine(fmtp)
+        assertNotNull(reason)
+        assertTrue("Expected VUI strip path (not fallback): $reason", reason!!.contains("stripped truncated VUI"))
+        assertTrue("Expected real PPS preserved: $reason", reason.contains("keptPps=true"))
+
+        val spropPart = fixed.substringAfter("sprop-parameter-sets=").substringBefore(";")
+        val outSps = java.util.Base64.getDecoder().decode(spropPart.substringBefore(","))
+        val outPps = java.util.Base64.getDecoder().decode(spropPart.substringAfter(","))
+        assertEquals(reCamPpsB64, java.util.Base64.getEncoder().encodeToString(outPps))
+
+        // First 10 bytes (NAL header + profile + constraint + level + sps_id + log2_max_frame_num=1 + poc_type=2 + ref=1 + 1920x1080 + crop)
+        // MUST match byte-for-byte through byte 9 (`e5`)!
+        assertEquals(0x67, outSps[0].toInt() and 0xFF)
+        assertEquals(0x42, outSps[1].toInt() and 0xFF)
+        assertEquals(0x40, outSps[2].toInt() and 0xFF)
+        assertEquals(0x28, outSps[3].toInt() and 0xFF)
+        assertEquals(0xA6, outSps[4].toInt() and 0xFF)
+        assertEquals(0x80, outSps[5].toInt() and 0xFF)
+        assertEquals(0x78, outSps[6].toInt() and 0xFF)
+        assertEquals(0x02, outSps[7].toInt() and 0xFF)
+        assertEquals(0x27, outSps[8].toInt() and 0xFF)
+        assertEquals(0xE5, outSps[9].toInt() and 0xFF)
+
+        // Verify exact 1920x1080 parse AND exact frame_num / poc_type in Media3 NalUnitUtil
+        val withStart = ByteArray(4 + outSps.size)
+        withStart[3] = 1
+        System.arraycopy(outSps, 0, withStart, 4, outSps.size)
+        val parsed = androidx.media3.container.NalUnitUtil.parseSpsNalUnit(withStart, 4, withStart.size)
+        assertEquals(1920, parsed.width)
+        assertEquals(1080, parsed.height)
+        assertEquals(5, parsed.frameNumLength) // log2_max_frame_num_minus4=1 -> 5 bits!
+        assertEquals(2, parsed.picOrderCountType) // pic_order_cnt_type=2!
+    }
 }

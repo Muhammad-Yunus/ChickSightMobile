@@ -207,7 +207,7 @@ fun RtspVideoSurface(
             }
             ChickSightLogger.i(
                 ChickSightLogger.TAG_RTSP,
-                "Opening RTSP [r3] ($reason, tcp=$tcp, proxy=${playbackUri != clean}): ${redactRtspUrl(clean)}",
+                "Opening RTSP [r4] ($reason, tcp=$tcp, proxy=${playbackUri != clean}): ${redactRtspUrl(clean)}",
             )
             try {
                 val mediaSource = RtspMediaSource.Factory()
