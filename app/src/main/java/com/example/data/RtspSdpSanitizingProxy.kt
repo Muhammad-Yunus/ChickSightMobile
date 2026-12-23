@@ -433,6 +433,15 @@ class RtspSdpSanitizingProxy {
                     line.startsWith("a=control:", ignoreCase = true) && upstreamRtspRegex != null && proxyBase != null -> {
                         outLines.add(line.replace(upstreamRtspRegex, proxyBase))
                     }
+                    // Validate & repair malformed H.264 sprop-parameter-sets SPS so Media3 doesn't crash on HandlerThread
+                    line.startsWith("a=fmtp:", ignoreCase = true) -> {
+                        val (fixedFmtp, reason) = H264SdpSanitizer.sanitizeFmtpLine(line)
+                        if (reason != null) {
+                            ChickSightLogger.w(ChickSightLogger.TAG_RTSP, "SDP fmtp fix: $reason")
+                            patched++
+                        }
+                        outLines.add(fixedFmtp)
+                    }
                     else -> {
                         outLines.add(line)
                     }

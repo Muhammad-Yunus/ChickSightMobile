@@ -375,22 +375,22 @@ fun RtspVideoSurface(
                         errText.contains("Unsupported", ignoreCase = true) ||
                         errText.contains("SETUP", ignoreCase = true) ||
                         errText.contains("453")
-                    val nextTcp = if (isTransportError) {
+                    val nextTcp = if (forceRtpTcp && clean.startsWith("rtsp://", ignoreCase = true)) {
+                        // Never bypass the local SDP-sanitizing proxy when TCP is enabled,
+                        // otherwise malformed s=/SPS from reCamera will crash Media3's HandlerThread.
+                        activeTcp = 1
+                        true
+                    } else if (isTransportError) {
                         val flipped = if (activeTcp == 1) 0 else 1
                         triedFallback = 1
                         activeTcp = flipped
                         flipped == 1
-                    } else if (errText.contains("Malformed SDP", ignoreCase = true)) {
-                        // Keep TCP enabled so the SDP-sanitizing loopback proxy always fixes malformed SDP lines
-                        activeTcp = 1
-                        true
                     } else if (triedFallback == 0) {
                         val flipped = if (activeTcp == 1) 0 else 1
                         triedFallback = 1
                         activeTcp = flipped
                         flipped == 1
                     } else {
-                        // Return to user's preferred transport on next cycle
                         triedFallback = 0
                         activeTcp = if (forceRtpTcp) 1 else 0
                         forceRtpTcp
@@ -406,14 +406,17 @@ fun RtspVideoSurface(
             }
             errorTicks = 0
 
-            // Watchdog 2: Stuck buffering >= 10s (also try TCP <-> UDP fallback)
+            // Watchdog 2: Stuck buffering >= 10s (keep TCP proxy when forceRtpTcp is enabled)
             if (state == Player.STATE_BUFFERING) {
                 bufferingTicks++
                 zeroFpsTicks = 0
                 if (bufferingTicks >= STUCK_BUFFERING_TIMEOUT_SEC) {
                     bufferingTicks = 0
                     reconnectCount++
-                    val nextTcp = if (triedFallback == 0) {
+                    val nextTcp = if (forceRtpTcp && clean.startsWith("rtsp://", ignoreCase = true)) {
+                        activeTcp = 1
+                        true
+                    } else if (triedFallback == 0) {
                         val flipped = if (activeTcp == 1) 0 else 1
                         triedFallback = 1
                         activeTcp = flipped

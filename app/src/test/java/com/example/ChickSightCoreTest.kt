@@ -182,4 +182,39 @@ class ChickSightCoreTest {
         assertTrue(fixed.contains("a=control:rtsp://127.0.0.1:45123/live/track0\r\n"))
         assertFalse(fixed.contains("\r\ns=\r\n"))
     }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test
+    fun h264SdpSanitizer_repairsTruncatedSps_andPassesMedia3Parser() {
+        // 1. Truncated High-profile SPS triggers IllegalStateException in Media3 ParsableNalUnitBitArray -> must be repaired
+        val truncatedLine = "a=fmtp:96 packetization-mode=1; sprop-parameter-sets=Z2QAKKzZQHg=,aO4xsg=="
+        val (repairedLine, reason) = com.example.data.H264SdpSanitizer.sanitizeFmtpLine(truncatedLine)
+        assertNotNull("Expected truncated SPS to be repaired", reason)
+        assertTrue(repairedLine.contains("sprop-parameter-sets="))
+
+        // 2. Verify repaired SPS parses cleanly with Media3's REAL NalUnitUtil.parseSpsNalUnit at offset 4
+        val spsB64 = repairedLine.substringAfter("sprop-parameter-sets=").substringBefore(",").substringBefore(";")
+        val spsRaw = java.util.Base64.getDecoder().decode(spsB64)
+        val withStart = ByteArray(4 + spsRaw.size)
+        withStart[3] = 1
+        System.arraycopy(spsRaw, 0, withStart, 4, spsRaw.size)
+        val parsed = androidx.media3.container.NalUnitUtil.parseSpsNalUnit(withStart, 4, withStart.size)
+        assertEquals(1920, parsed.width)
+        assertEquals(1080, parsed.height)
+
+        // 3. Also verify baseline minimal SPS parses cleanly with exact 1920x1080
+        val baselineSps = com.example.data.H264SdpSanitizer.buildMinimalSps(66, 0xE0, 40, 1920, 1080)
+        val baseWithStart = ByteArray(4 + baselineSps.size)
+        baseWithStart[3] = 1
+        System.arraycopy(baselineSps, 0, baseWithStart, 4, baselineSps.size)
+        val parsedBase = androidx.media3.container.NalUnitUtil.parseSpsNalUnit(baseWithStart, 4, baseWithStart.size)
+        assertEquals(1920, parsedBase.width)
+        assertEquals(1080, parsedBase.height)
+
+        // 4. Valid camera High-profile 1920x1080 SPS must remain completely untouched
+        val validLine = "a=fmtp:96 packetization-mode=1; sprop-parameter-sets=Z2QAKKzZQHgCJ+XARAAAAwAEAAADAPA8YMqA,aO4xsg=="
+        val (unchangedLine, unchangedReason) = com.example.data.H264SdpSanitizer.sanitizeFmtpLine(validLine)
+        assertEquals(validLine, unchangedLine)
+        assertEquals(null, unchangedReason)
+    }
 }
