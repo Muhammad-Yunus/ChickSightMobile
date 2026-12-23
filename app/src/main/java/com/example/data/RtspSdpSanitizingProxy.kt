@@ -246,6 +246,12 @@ class RtspSdpSanitizingProxy {
         val copyBuf = ByteArray(64 * 1024)
         val proxyBase = "rtsp://127.0.0.1:$proxyPort"
         val upRegex = Regex("rtsp://${Regex.escape(upHost)}(?::${upPort})?", RegexOption.IGNORE_CASE)
+        var waitingForKeyframe = true
+        var firstVideoRtpAtMs = 0L
+        var loggedSdp = false
+        var seenNalLog = 0
+        val seenNalTypes = HashSet<String>(8)
+        var droppedPFrames = 0
 
         try {
             while (true) {
@@ -254,7 +260,54 @@ class RtspSdpSanitizingProxy {
                 if (first == -1) break
 
                 if (first == INTERLEAVED_MAGIC) {
-                    forwardInterleavedFrame(input, output, copyBuf)
+                    val channel = input.read()
+                    val lenHi = input.read()
+                    val lenLo = input.read()
+                    if (channel < 0 || lenHi < 0 || lenLo < 0) throw EOFException("Truncated interleaved header")
+                    val frameLen = ((lenHi and 0xFF) shl 8) or (lenLo and 0xFF)
+                    val frameBytes = readExactBytes(input, frameLen)
+
+                    // Inspect RTP H.264 packets on channel 0 for initial clean keyframe gating & diagnostics
+                    if (channel == 0 && frameLen >= 13) {
+                        val nalTag = inspectRtpH264Nal(frameBytes)
+                        if (seenNalLog < 8 && nalTag != null && seenNalTypes.add(nalTag)) {
+                            seenNalLog++
+                            ChickSightLogger.d(
+                                ChickSightLogger.TAG_RTSP,
+                                "RTP H264 NAL seen: $nalTag (len=$frameLen)",
+                            )
+                        }
+
+                        if (waitingForKeyframe) {
+                            val nowMs = System.currentTimeMillis()
+                            if (firstVideoRtpAtMs == 0L) firstVideoRtpAtMs = nowMs
+                            val isSyncPacket = isH264KeyframeOrParamSet(frameBytes)
+                            val timedOut = (nowMs - firstVideoRtpAtMs) >= KEYFRAME_WAIT_TIMEOUT_MS
+                            if (isSyncPacket || timedOut) {
+                                waitingForKeyframe = false
+                                ChickSightLogger.i(
+                                    ChickSightLogger.TAG_RTSP,
+                                    if (isSyncPacket) {
+                                        "Synced on clean H264 $nalTag after dropping $droppedPFrames orphan pkt(s)"
+                                    } else {
+                                        "Keyframe gate timeout (${KEYFRAME_WAIT_TIMEOUT_MS}ms) after dropping $droppedPFrames pkt(s) — forwarding live"
+                                    },
+                                )
+                            } else {
+                                droppedPFrames++
+                                continue
+                            }
+                        }
+                    }
+
+                    output.write(INTERLEAVED_MAGIC)
+                    output.write(channel)
+                    output.write(lenHi)
+                    output.write(lenLo)
+                    output.write(frameBytes)
+                    if (input.available() == 0) {
+                        output.flush()
+                    }
                     continue
                 }
 
@@ -271,6 +324,11 @@ class RtspSdpSanitizingProxy {
                 if (isSdp && contentLength in 1..65_536) {
                     val bodyBytes = readExactBytes(input, contentLength)
                     val rawSdp = bodyBytes.toString(Charsets.UTF_8)
+                    if (!loggedSdp) {
+                        loggedSdp = true
+                        val summary = rawSdp.replace("\r\n", " | ").replace("\n", " | ").take(260)
+                        ChickSightLogger.i(ChickSightLogger.TAG_RTSP, "SDP raw: $summary")
+                    }
                     val (sanitizedSdp, patchedCount) = sanitizeSdp(rawSdp, upRegex, proxyBase)
                     val outBytes = sanitizedSdp.toByteArray(Charsets.UTF_8)
 
@@ -320,6 +378,82 @@ class RtspSdpSanitizingProxy {
         }
     }
 
+    private fun inspectRtpH264Nal(rtp: ByteArray): String? {
+        val headerLen = getRtpHeaderLength(rtp) ?: return null
+        if (headerLen >= rtp.size) return null
+        val nalHeader = rtp[headerLen].toInt() and 0xFF
+        val nalType = nalHeader and 0x1F
+        return when (nalType) {
+            1 -> "P(1)"
+            5 -> "IDR(5)"
+            6 -> "SEI(6)"
+            7 -> "SPS(7)"
+            8 -> "PPS(8)"
+            24 -> "STAP-A(24)"
+            28 -> {
+                if (headerLen + 1 < rtp.size) {
+                    val fuHeader = rtp[headerLen + 1].toInt() and 0xFF
+                    val start = (fuHeader and 0x80) != 0
+                    val innerType = fuHeader and 0x1F
+                    if (start) "FU-A:S/$innerType" else "FU-A/$innerType"
+                } else {
+                    "FU-A(28)"
+                }
+            }
+            else -> "NAL($nalType)"
+        }
+    }
+
+    private fun isH264KeyframeOrParamSet(rtp: ByteArray): Boolean {
+        val headerLen = getRtpHeaderLength(rtp) ?: return false
+        if (headerLen >= rtp.size) return false
+        val nalType = rtp[headerLen].toInt() and 0x1F
+        return when (nalType) {
+            5, 7, 8 -> true // IDR, SPS, PPS
+            24 -> {
+                // STAP-A: check if any aggregated NAL inside is SPS(7), PPS(8), or IDR(5)
+                var pos = headerLen + 1
+                while (pos + 2 < rtp.size) {
+                    val nLen = ((rtp[pos].toInt() and 0xFF) shl 8) or (rtp[pos + 1].toInt() and 0xFF)
+                    pos += 2
+                    if (nLen <= 0 || pos >= rtp.size) break
+                    val innerType = rtp[pos].toInt() and 0x1F
+                    if (innerType == 5 || innerType == 7 || innerType == 8) return true
+                    pos += nLen
+                }
+                false
+            }
+            28 -> {
+                // FU-A: only the START fragment of an IDR(5) or SPS(7)
+                if (headerLen + 1 < rtp.size) {
+                    val fuHeader = rtp[headerLen + 1].toInt() and 0xFF
+                    val isStart = (fuHeader and 0x80) != 0
+                    val innerType = fuHeader and 0x1F
+                    isStart && (innerType == 5 || innerType == 7 || innerType == 8)
+                } else {
+                    false
+                }
+            }
+            else -> false
+        }
+    }
+
+    private fun getRtpHeaderLength(rtp: ByteArray): Int? {
+        if (rtp.size < 12) return null
+        val b0 = rtp[0].toInt() and 0xFF
+        val version = (b0 ushr 6) and 0x03
+        if (version != 2) return null
+        val csrcCount = b0 and 0x0F
+        val hasExt = (b0 and 0x10) != 0
+        var offset = 12 + csrcCount * 4
+        if (hasExt) {
+            if (offset + 4 > rtp.size) return null
+            val extWords = ((rtp[offset + 2].toInt() and 0xFF) shl 8) or (rtp[offset + 3].toInt() and 0xFF)
+            offset += 4 + extWords * 4
+        }
+        return if (offset < rtp.size) offset else null
+    }
+
     private fun forwardInterleavedFrame(input: InputStream, output: OutputStream, buf: ByteArray) {
         val channel = input.read()
         val lenHi = input.read()
@@ -332,7 +466,9 @@ class RtspSdpSanitizingProxy {
         output.write(lenHi)
         output.write(lenLo)
         copyExactBytes(input, output, frameLen, buf)
-        output.flush()
+        if (input.available() == 0) {
+            output.flush()
+        }
     }
 
     private fun readHeaderLines(input: InputStream): List<String>? {
@@ -403,6 +539,7 @@ class RtspSdpSanitizingProxy {
 
     companion object {
         private const val INTERLEAVED_MAGIC = 0x24 // '$'
+        private const val KEYFRAME_WAIT_TIMEOUT_MS = 2_500L
         private val CRLF = byteArrayOf('\r'.code.toByte(), '\n'.code.toByte())
 
         internal fun sanitizeSdp(

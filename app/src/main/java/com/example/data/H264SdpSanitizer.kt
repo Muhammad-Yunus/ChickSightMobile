@@ -58,6 +58,7 @@ object H264SdpSanitizer {
         levelIdc: Int = 40,
         width: Int = 1920,
         height: Int = 1080,
+        preservePpsB64: String? = null,
     ): String {
         val sps = buildMinimalSps(
             profileIdc = profileIdc,
@@ -67,7 +68,7 @@ object H264SdpSanitizer {
             height = height,
         )
         val spsB64 = encodeBase64(sps)
-        val ppsB64 = encodeBase64(FALLBACK_PPS)
+        val ppsB64 = preservePpsB64?.takeIf { it.isNotBlank() } ?: encodeBase64(FALLBACK_PPS)
         return "$spsB64,$ppsB64"
     }
 
@@ -81,8 +82,13 @@ object H264SdpSanitizer {
 
         val rawSps = decodeBase64(tokens[0])?.let(::stripAnnexBStartCode)
         val rawPps = decodeBase64(tokens[1])?.let(::stripAnnexBStartCode)
+        val validPpsB64 = if (rawPps != null && rawPps.isNotEmpty() && (rawPps[0].toInt() and 0x1F) == 8) {
+            tokens[1]
+        } else {
+            null
+        }
         if (rawSps == null || rawSps.size < 4 || rawPps == null || rawPps.isEmpty()) {
-            val fallback = buildFallbackSpropValue()
+            val fallback = buildFallbackSpropValue(preservePpsB64 = validPpsB64)
             return SpropResult(fallback, patched = true, reason = "sprop-parameter-sets invalid base64/length")
         }
 
@@ -107,13 +113,14 @@ object H264SdpSanitizer {
             return SpropResult(rawSprop, patched = false)
         }
 
-        // Preserve camera's H.264 profile/level if plausible so MediaCodec matches the real in-band stream
+        // Preserve camera's H.264 profile/level & real PPS (CABAC/CAVLC) so MediaCodec matches the in-band stream
         val origProfile = rawSps[1].toInt() and 0xFF
         val origConstraint = rawSps[2].toInt() and 0xFF
         val origLevel = rawSps[3].toInt() and 0xFF
         val profile = if (origProfile in SUPPORTED_PROFILES) origProfile else 66
         val constraint = if (origProfile in SUPPORTED_PROFILES) origConstraint else 0xE0
         val level = if (origLevel in 10..52) origLevel else 40
+        val spsHexPrefix = rawSps.take(12).joinToString("") { "%02x".format(it) }
 
         val fallback = buildFallbackSpropValue(
             profileIdc = profile,
@@ -121,11 +128,12 @@ object H264SdpSanitizer {
             levelIdc = level,
             width = 1920,
             height = 1080,
+            preservePpsB64 = validPpsB64,
         )
         return SpropResult(
             spropValue = fallback,
             patched = true,
-            reason = "repaired malformed H264 SPS (len=${rawSps.size}, nalType=$nalType, profile=$profile, level=$level)",
+            reason = "repaired H264 SPS (len=${rawSps.size}, nal=$nalType, prof=$profile, lvl=$level, keptPps=${validPpsB64 != null}, hex=$spsHexPrefix)",
         )
     }
 

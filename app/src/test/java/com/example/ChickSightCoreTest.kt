@@ -190,10 +190,14 @@ class ChickSightCoreTest {
         val truncatedLine = "a=fmtp:96 packetization-mode=1; sprop-parameter-sets=Z2QAKKzZQHg=,aO4xsg=="
         val (repairedLine, reason) = com.example.data.H264SdpSanitizer.sanitizeFmtpLine(truncatedLine)
         assertNotNull("Expected truncated SPS to be repaired", reason)
+        assertTrue("Expected real camera PPS to be preserved in repair reason: $reason", reason!!.contains("keptPps=true"))
         assertTrue(repairedLine.contains("sprop-parameter-sets="))
 
         // 2. Verify repaired SPS parses cleanly with Media3's REAL NalUnitUtil.parseSpsNalUnit at offset 4
-        val spsB64 = repairedLine.substringAfter("sprop-parameter-sets=").substringBefore(",").substringBefore(";")
+        val spropPart = repairedLine.substringAfter("sprop-parameter-sets=").substringBefore(";")
+        val spsB64 = spropPart.substringBefore(",")
+        val ppsB64 = spropPart.substringAfter(",")
+        assertEquals("aO4xsg==", ppsB64)
         val spsRaw = java.util.Base64.getDecoder().decode(spsB64)
         val withStart = ByteArray(4 + spsRaw.size)
         withStart[3] = 1
