@@ -93,6 +93,7 @@ object H264SdpSanitizer {
         }
 
         val nalType = rawSps[0].toInt() and 0x1F
+        var parseErr: String? = null
         val parseOk = if (nalType == 7) {
             try {
                 // withStart = [0, 0, 0, 1, 0x67, profile_idc, constraint, level_idc, ...]
@@ -101,11 +102,15 @@ object H264SdpSanitizer {
                 withStart[3] = 1
                 System.arraycopy(rawSps, 0, withStart, 4, rawSps.size)
                 val parsed = NalUnitUtil.parseSpsNalUnit(withStart, 4, withStart.size)
-                parsed.width in 16..7680 && parsed.height in 16..4320
-            } catch (_: Throwable) {
+                val ok = parsed.width in 16..7680 && parsed.height in 16..4320
+                if (!ok) parseErr = "badSize=${parsed.width}x${parsed.height}"
+                ok
+            } catch (t: Throwable) {
+                parseErr = "${t::class.java.simpleName}:${t.message ?: ""}"
                 false
             }
         } else {
+            parseErr = "notSps($nalType)"
             false
         }
 
@@ -120,7 +125,8 @@ object H264SdpSanitizer {
         val profile = if (origProfile in SUPPORTED_PROFILES) origProfile else 66
         val constraint = if (origProfile in SUPPORTED_PROFILES) origConstraint else 0xE0
         val level = if (origLevel in 10..52) origLevel else 40
-        val spsHexPrefix = rawSps.take(12).joinToString("") { "%02x".format(it) }
+        val spsHex = rawSps.take(32).joinToString("") { "%02x".format(it) }
+        val ppsHex = rawPps.take(16).joinToString("") { "%02x".format(it) }
 
         val fallback = buildFallbackSpropValue(
             profileIdc = profile,
@@ -133,7 +139,7 @@ object H264SdpSanitizer {
         return SpropResult(
             spropValue = fallback,
             patched = true,
-            reason = "repaired H264 SPS (len=${rawSps.size}, nal=$nalType, prof=$profile, lvl=$level, keptPps=${validPpsB64 != null}, hex=$spsHexPrefix)",
+            reason = "repaired H264 SPS (len=${rawSps.size}, nal=$nalType, prof=$profile, lvl=$level, keptPps=${validPpsB64 != null}, err=$parseErr, sps=$spsHex, pps=$ppsHex)",
         )
     }
 

@@ -37,6 +37,7 @@ import com.example.model.RtspStatusState
 import androidx.compose.runtime.rememberCoroutineScope
 import com.example.util.ChickSightLogger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -68,6 +69,8 @@ fun RtspVideoSurface(
     var lastPersistentError by remember(rtspUrl, forceRtpTcp, reloadNonce) { androidx.compose.runtime.mutableStateOf<String?>(null) }
     val sdpProxy = remember { RtspSdpSanitizingProxy() }
     val uiScope = rememberCoroutineScope()
+    val openJobRef = remember { arrayOfNulls<Job>(1) }
+    val lastOpenMsRef = remember { longArrayOf(0L) }
 
     val player = remember {
         val renderersFactory = DefaultRenderersFactory(context)
@@ -105,6 +108,27 @@ fun RtspVideoSurface(
                             ChickSightLogger.i(
                                 ChickSightLogger.TAG_RTSP,
                                 "Video decoder initialized: $decoderName (${initializationDurationMs}ms)",
+                            )
+                        }
+
+                        override fun onVideoInputFormatChanged(
+                            eventTime: AnalyticsListener.EventTime,
+                            format: androidx.media3.common.Format,
+                            decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+                        ) {
+                            ChickSightLogger.i(
+                                ChickSightLogger.TAG_RTSP,
+                                "Video format: ${format.width}x${format.height} codecs=${format.codecs} color=${format.colorInfo?.toLogString()} reuse=${decoderReuseEvaluation?.result}",
+                            )
+                        }
+
+                        override fun onVideoCodecError(
+                            eventTime: AnalyticsListener.EventTime,
+                            videoCodecError: Exception,
+                        ) {
+                            ChickSightLogger.e(
+                                ChickSightLogger.TAG_RTSP,
+                                "Video codec error: ${videoCodecError.message ?: videoCodecError::class.java.simpleName}",
                             )
                         }
                     }
@@ -173,7 +197,9 @@ fun RtspVideoSurface(
             return
         }
 
-        val openBlock: suspend () -> Unit = {
+        openJobRef[0]?.cancel()
+        lastOpenMsRef[0] = System.currentTimeMillis()
+        openJobRef[0] = uiScope.launch {
             val playbackUri = if (tcp && clean.startsWith("rtsp://", ignoreCase = true)) {
                 withContext(Dispatchers.IO) { sdpProxy.prepareUrl(clean) }
             } else {
@@ -181,7 +207,7 @@ fun RtspVideoSurface(
             }
             ChickSightLogger.i(
                 ChickSightLogger.TAG_RTSP,
-                "Opening RTSP ($reason, tcp=$tcp, proxy=${playbackUri != clean}): ${redactRtspUrl(clean)}",
+                "Opening RTSP [r3] ($reason, tcp=$tcp, proxy=${playbackUri != clean}): ${redactRtspUrl(clean)}",
             )
             try {
                 val mediaSource = RtspMediaSource.Factory()
@@ -205,7 +231,6 @@ fun RtspVideoSurface(
                 )
             }
         }
-        uiScope.launch { openBlock() }
     }
 
     LaunchedEffect(rtspUrl, forceRtpTcp, reloadNonce) {
@@ -515,8 +540,11 @@ fun RtspVideoSurface(
                 Lifecycle.Event.ON_RESUME -> {
                     val clean = normalizeRtspUrl(rtspUrl)
                     if (clean.isNotEmpty()) {
-                        val pauseDurationMs = if (pausedAtMs > 0L) System.currentTimeMillis() - pausedAtMs else 0L
-                        if (player.playerError != null || player.playbackState == Player.STATE_IDLE || pauseDurationMs > 10_000L) {
+                        val nowMs = System.currentTimeMillis()
+                        val sinceLastOpenMs = nowMs - lastOpenMsRef[0]
+                        val pauseDurationMs = if (pausedAtMs > 0L) nowMs - pausedAtMs else 0L
+                        val recentlyOpened = sinceLastOpenMs < 1_500L
+                        if (!recentlyOpened && (player.playerError != null || player.playbackState == Player.STATE_IDLE || pauseDurationMs > 10_000L)) {
                             reconnectCount++
                             buildAndStartSource(clean, activeTcp == 1, reason = "resume_refresh")
                         } else {

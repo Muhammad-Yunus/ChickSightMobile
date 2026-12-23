@@ -249,6 +249,8 @@ class RtspSdpSanitizingProxy {
         var waitingForKeyframe = true
         var firstVideoRtpAtMs = 0L
         var loggedSdp = false
+        var loggedInBandSps = false
+        var loggedInBandPps = false
         var seenNalLog = 0
         val seenNalTypes = HashSet<String>(8)
         var droppedPFrames = 0
@@ -276,6 +278,25 @@ class RtspSdpSanitizingProxy {
                                 ChickSightLogger.TAG_RTSP,
                                 "RTP H264 NAL seen: $nalTag (len=$frameLen)",
                             )
+                        }
+                        if (!loggedInBandSps || !loggedInBandPps) {
+                            val hdrLen = getRtpHeaderLength(frameBytes)
+                            if (hdrLen != null) {
+                                logInBandParamSets(frameBytes, hdrLen,
+                                    onSps = { hex ->
+                                        if (!loggedInBandSps) {
+                                            loggedInBandSps = true
+                                            ChickSightLogger.i(ChickSightLogger.TAG_RTSP, "In-band SPS: $hex")
+                                        }
+                                    },
+                                    onPps = { hex ->
+                                        if (!loggedInBandPps) {
+                                            loggedInBandPps = true
+                                            ChickSightLogger.i(ChickSightLogger.TAG_RTSP, "In-band PPS: $hex")
+                                        }
+                                    },
+                                )
+                            }
                         }
 
                         if (waitingForKeyframe) {
@@ -326,7 +347,7 @@ class RtspSdpSanitizingProxy {
                     val rawSdp = bodyBytes.toString(Charsets.UTF_8)
                     if (!loggedSdp) {
                         loggedSdp = true
-                        val summary = rawSdp.replace("\r\n", " | ").replace("\n", " | ").take(260)
+                        val summary = rawSdp.replace("\r\n", " | ").replace("\n", " | ").take(600)
                         ChickSightLogger.i(ChickSightLogger.TAG_RTSP, "SDP raw: $summary")
                     }
                     val (sanitizedSdp, patchedCount) = sanitizeSdp(rawSdp, upRegex, proxyBase)
@@ -401,6 +422,40 @@ class RtspSdpSanitizingProxy {
                 }
             }
             else -> "NAL($nalType)"
+        }
+    }
+
+    private fun logInBandParamSets(
+        rtp: ByteArray,
+        headerLen: Int,
+        onSps: (String) -> Unit,
+        onPps: (String) -> Unit,
+    ) {
+        if (headerLen >= rtp.size) return
+        val nalType = rtp[headerLen].toInt() and 0x1F
+        fun toHex(start: Int, len: Int): String {
+            val end = minOf(rtp.size, start + minOf(len, 48))
+            val sb = StringBuilder((end - start) * 2)
+            for (i in start until end) {
+                sb.append("%02x".format(rtp[i]))
+            }
+            return sb.toString()
+        }
+        when (nalType) {
+            7 -> onSps(toHex(headerLen, rtp.size - headerLen))
+            8 -> onPps(toHex(headerLen, rtp.size - headerLen))
+            24 -> {
+                var pos = headerLen + 1
+                while (pos + 2 < rtp.size) {
+                    val nLen = ((rtp[pos].toInt() and 0xFF) shl 8) or (rtp[pos + 1].toInt() and 0xFF)
+                    pos += 2
+                    if (nLen <= 0 || pos >= rtp.size) break
+                    val innerType = rtp[pos].toInt() and 0x1F
+                    if (innerType == 7) onSps(toHex(pos, nLen))
+                    if (innerType == 8) onPps(toHex(pos, nLen))
+                    pos += nLen
+                }
+            }
         }
     }
 
